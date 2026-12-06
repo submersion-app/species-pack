@@ -44,6 +44,23 @@ LOCALES = {
     "zh": (("zho", "chi"), ("zh-CN",)),
 }
 
+# The sources of names.json, credited in every pack that carries it.
+NAMES_CREDITS = [
+    {
+        "name": "GBIF vernacular names",
+        "licence": "Each name keeps the licence of the checklist it comes from",
+        "text": (
+            "GBIF.org. Common names in other languages, gathered by GBIF from "
+            "checklists such as the Catalogue of Life and WoRMS."
+        ),
+    },
+    {
+        "name": "iNaturalist common names",
+        "licence": "iNaturalist's terms of use",
+        "text": "iNaturalist.org. Common names curated by the iNaturalist community.",
+    },
+]
+
 _WORMS = "World Register of Marine Species"
 _COL = "Catalogue of Life"
 

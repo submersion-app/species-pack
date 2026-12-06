@@ -26,6 +26,7 @@ import app_repo  # noqa: E402
 import candidates as cand  # noqa: E402
 import manifest as mf  # noqa: E402
 import megalodon  # noqa: E402
+import names as pack_names  # noqa: E402
 import region_grid  # noqa: E402
 
 
@@ -74,7 +75,7 @@ DETECTOR_CREDITS = {
 def credits_for(detector_set):
     """The credits of a pack carrying `detector_set`."""
     detectors = [c for k in mf.DETECTOR_SETS[detector_set] for c in DETECTOR_CREDITS[k]]
-    return [CLASSIFIER_CREDIT, *detectors, GBIF_CREDIT]
+    return [CLASSIFIER_CREDIT, *detectors, GBIF_CREDIT, *pack_names.NAMES_CREDITS]
 
 
 def default_version(now=None):
@@ -223,6 +224,11 @@ def main(argv=None):
     with open(candidates_path, "w", encoding="utf-8") as fh:
         json.dump(rows, fh, ensure_ascii=False)
 
+    # 3b: common names in the app's other languages (submersion #5448).
+    print("fetching common names", flush=True)
+    names_path = os.path.join(args.out, "names.json")
+    pack_names.write_names(names_path, pack_names.build_names(rows, args.work))
+
     # 4: text embeddings.
     print("embedding names", flush=True)
     embeddings = models.text_embeddings(rows)
@@ -247,6 +253,7 @@ def main(argv=None):
         mf.file_entry(candidates_path, "all"),
         mf.file_entry(embeddings_path, "all"),
         mf.file_entry(regions_path, "all"),
+        mf.file_entry(names_path, "all"),
     ]
     manifest = mf.build_manifest(
         pack_version=args.version,

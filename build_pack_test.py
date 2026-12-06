@@ -62,6 +62,15 @@ class CreditsTests(unittest.TestCase):
         self.assertIn("Species names", gbif["text"])
         self.assertIn("counts of where each species has been recorded", gbif["text"])
 
+    def test_every_pack_credits_its_name_sources(self):
+        names = _load("names")
+        credits = build_pack.credits_for("both")
+        self.assertEqual(credits[-len(names.NAMES_CREDITS):], names.NAMES_CREDITS)
+        self.assertEqual(
+            [c["name"] for c in names.NAMES_CREDITS],
+            ["GBIF vernacular names", "iNaturalist common names"],
+        )
+
 
 class PackVersionTests(unittest.TestCase):
     def test_two_builds_on_one_day_get_different_versions(self):
