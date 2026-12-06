@@ -154,6 +154,32 @@ class BuildNamesTests(unittest.TestCase):
         self.assertIn("Été".encode(), first)
 
 
+class FetchGbifTests(unittest.TestCase):
+    def test_follows_every_page(self):
+        pages = {
+            0: {"results": [{"vernacularName": "A", "language": "deu"}], "endOfRecords": False},
+            1: {"results": [{"vernacularName": "B", "language": "fra"}], "endOfRecords": True},
+        }
+        calls = []
+
+        def get(url, cache):
+            offset = int(url.split("offset=")[1]) if "offset=" in url else 0
+            calls.append((offset, os.path.basename(cache)))
+            return pages[0 if offset == 0 else 1]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(names.candidates, "_get_json", side_effect=get):
+            got = names.fetch_gbif_vernacular(7, tmp)
+        self.assertEqual([r["vernacularName"] for r in got], ["A", "B"])
+        self.assertEqual(calls, [(0, "7.json"), (1, "7-1.json")])
+
+    def test_one_page_is_one_request(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+            names.candidates, "_get_json", return_value={"results": [], "endOfRecords": True}
+        ) as get:
+            self.assertEqual(names.fetch_gbif_vernacular(7, tmp), [])
+        self.assertEqual(get.call_count, 1)
+
+
 class FetchInatTests(unittest.TestCase):
     def test_takes_the_exact_species_only(self):
         payload = {

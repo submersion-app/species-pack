@@ -151,13 +151,25 @@ def names_for(candidate, gbif_results, inat_names):
 
 
 def fetch_gbif_vernacular(key, work):
-    """Every GBIF vernacular name of species `key`. Cached apart from
-    candidates.fetch_species's copies, which hold only the first 100."""
-    data = candidates._get_json(
-        f"{candidates.API}/species/{key}/vernacularNames?limit=1000",
-        os.path.join(work, "vernacular-all", f"{key}.json"),
-    )
-    return data.get("results", [])
+    """Every GBIF vernacular name of species `key`, page after page until
+    GBIF reports the last. Cached apart from candidates.fetch_species's
+    copies, which hold only the first 100; the first page keeps its own
+    name (`<key>.json`), later ones add their offset."""
+    results = []
+    offset = 0
+    while True:
+        query = f"limit=1000&offset={offset}" if offset else "limit=1000"
+        name = f"{key}-{offset}.json" if offset else f"{key}.json"
+        data = candidates._get_json(
+            f"{candidates.API}/species/{key}/vernacularNames?{query}",
+            os.path.join(work, "vernacular-all", name),
+        )
+        page = data.get("results", [])
+        results.extend(page)
+        # An empty page that claims more would loop for ever: stop there.
+        if data.get("endOfRecords", True) or not page:
+            return results
+        offset += len(page)
 
 
 def fetch_inat_names(scientific_name, work):
