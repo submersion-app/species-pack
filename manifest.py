@@ -465,6 +465,25 @@ def relevel(published, measured=NAMING_MEASURED):
     return out
 
 
+NAMES_FILE = "names.json"
+
+
+def add_names(published, names_entry, credits):
+    """`published` (a manifest as JSON) with `names_entry` as its names
+    file and any of `credits` it lacks, keeping its pack version and every
+    other file, so a device that has the pack takes the new manifest and
+    downloads only the names (submersion #5448). The names file is not a
+    naming file, so the measured bars stay. Raises ValueError for an entry
+    that is not the names file for every engine."""
+    if names_entry.get("name") != NAMES_FILE or names_entry.get("engine") != "all":
+        raise ValueError(f"not a names file for every engine: {names_entry}")
+    out = copy.deepcopy(published)
+    out["files"] = [f for f in out["files"] if f["name"] != NAMES_FILE] + [dict(names_entry)]
+    have = {c["name"] for c in out.get("credits", [])}
+    out["credits"] = [*out.get("credits", []), *(dict(c) for c in credits if c["name"] not in have)]
+    return out
+
+
 def build_manifest(
     *,
     pack_version,
