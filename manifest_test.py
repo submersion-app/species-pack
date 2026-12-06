@@ -758,6 +758,21 @@ class AddNamesTests(unittest.TestCase):
         self.assertEqual([f for f in twice["files"] if f["name"] == "names.json"], [newer])
         self.assertEqual(len(twice["credits"]), 2)
 
+    def test_check_file_accepts_the_published_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "candidates.json")
+            with open(path, "wb") as fh:
+                fh.write(b"abc")
+            entry = manifest.file_entry(path, "all")
+            published = {"files": [entry]}
+            manifest.check_file(published, "candidates.json", path)
+            with open(path, "wb") as fh:
+                fh.write(b"abd")
+            with self.assertRaises(ValueError):
+                manifest.check_file(published, "candidates.json", path)
+            with self.assertRaises(ValueError):
+                manifest.check_file({"files": []}, "candidates.json", path)
+
     def test_add_names_refuses_another_file(self):
         with self.assertRaises(ValueError):
             manifest.add_names(self.PUBLISHED, {**self.ENTRY, "name": "candidates.json"}, [])

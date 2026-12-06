@@ -468,6 +468,17 @@ def relevel(published, measured=NAMING_MEASURED):
 NAMES_FILE = "names.json"
 
 
+def check_file(published, name, path):
+    """Raises ValueError unless the file at `path` is the one `published`
+    (a manifest as JSON) lists as `name`, by size and SHA-256."""
+    listed = [f for f in published.get("files", []) if f["name"] == name]
+    if not listed:
+        raise ValueError(f"the manifest lists no {name}")
+    actual = file_entry(path, listed[0]["engine"])
+    if (actual["size"], actual["sha256"]) != (listed[0]["size"], listed[0]["sha256"]):
+        raise ValueError(f"{path} is not the {name} this manifest lists")
+
+
 def add_names(published, names_entry, credits):
     """`published` (a manifest as JSON) with `names_entry` as its names
     file and any of `credits` it lacks, keeping its pack version and every

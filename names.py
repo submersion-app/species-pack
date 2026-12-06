@@ -112,9 +112,16 @@ def pick_name(gbif, inat_preferred):
     return preferred or None
 
 
-def _inat_preferred(inat_names, locales):
+def _inat_preferred(inat_names, locales, same=frozenset()):
     for locale in locales:
-        valid = [n for n in inat_names if n.get("locale") == locale and n.get("is_valid", True) and n.get("name")]
+        valid = [
+            n
+            for n in inat_names
+            if n.get("locale") == locale
+            and n.get("is_valid", True)
+            and n.get("name")
+            and normalise(n["name"]).casefold() not in same
+        ]
         if valid:
             return min(valid, key=lambda n: n.get("position", 0))["name"]
     return None
@@ -128,10 +135,17 @@ def names_for(candidate, gbif_results, inat_names):
         (candidate.get("scientificName") or "").casefold(),
     }
     out = {}
+    # Left out before choosing, so an English or scientific duplicate that
+    # many sources list never wins and leaves the language with no name.
     for locale, (gbif_codes, inat_locales) in LOCALES.items():
-        listed = [r for r in gbif_results if r.get("language") in gbif_codes]
-        name = pick_name(listed, _inat_preferred(inat_names, inat_locales))
-        if name and name.casefold() not in same:
+        listed = [
+            r
+            for r in gbif_results
+            if r.get("language") in gbif_codes
+            and normalise(r.get("vernacularName")).casefold() not in same
+        ]
+        name = pick_name(listed, _inat_preferred(inat_names, inat_locales, same))
+        if name:
             out[locale] = name
     return out
 

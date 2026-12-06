@@ -30,6 +30,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with open(args.manifest, encoding="utf-8") as fh:
         published = json.load(fh)
+    # Names for another pack's candidates would be published under this one.
+    try:
+        pack_manifest.check_file(published, "candidates.json", args.candidates)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     with open(args.candidates, encoding="utf-8") as fh:
         rows = json.load(fh)
     os.makedirs(args.out, exist_ok=True)

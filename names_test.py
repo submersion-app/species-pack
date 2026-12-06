@@ -93,6 +93,21 @@ class NamesForTests(unittest.TestCase):
         got = names.names_for(CANDIDATE, results, [inat("Hare Hermit Crab", "en", 0)])
         self.assertEqual(got, {})
 
+    def test_an_english_duplicate_never_hides_a_real_name(self):
+        results = [
+            {"vernacularName": "Dark Knee Hermit Crab", "language": "fra", "source": COL},
+            {"vernacularName": "Dark Knee Hermit Crab", "language": "fra", "source": WORMS},
+            {"vernacularName": "Pagure lièvre", "language": "fra", "source": "EUNIS"},
+        ]
+        got = names.names_for(
+            CANDIDATE, results, [inat("Dark Knee Hermit Crab", "fr", 0), inat("Bernard", "fr", 3)]
+        )
+        self.assertEqual(got, {"fr": "Pagure lièvre"})
+
+    def test_inat_preferred_skips_an_english_duplicate(self):
+        got = names.names_for(CANDIDATE, [], [inat("Dark Knee Hermit Crab", "fr", 0), inat("Bernard", "fr", 3)])
+        self.assertEqual(got, {"fr": "Bernard"})
+
     def test_inat_preferred_is_its_lowest_valid_position(self):
         got = names.names_for(
             CANDIDATE,
