@@ -726,5 +726,59 @@ class TrainedPackTests(unittest.TestCase):
         self.assertEqual(base["packVersion"], "2026.11.18.0356", "the base is not changed")
 
 
+class AddNamesTests(unittest.TestCase):
+    PUBLISHED = {
+        "formatVersion": 2,
+        "packVersion": "2026.11.20.0513",
+        "naming": {"provisional": False, "suggestScore": 0.64},
+        "files": [
+            {"name": "candidates.json", "engine": "all", "size": 3, "sha256": "a" * 64},
+        ],
+        "credits": [{"name": "GBIF occurrence and taxonomy data", "licence": "CC0", "text": "t"}],
+    }
+    ENTRY = {"name": "names.json", "engine": "all", "size": 5, "sha256": "b" * 64}
+    CREDITS = [
+        {"name": "GBIF occurrence and taxonomy data", "licence": "CC0", "text": "t"},
+        {"name": "iNaturalist common names", "licence": "x", "text": "y"},
+    ]
+
+    def test_add_names_changes_only_files_and_credits(self):
+        out = manifest.add_names(self.PUBLISHED, self.ENTRY, self.CREDITS)
+        for key in self.PUBLISHED:
+            if key not in ("files", "credits"):
+                self.assertEqual(out[key], self.PUBLISHED[key], key)
+        self.assertEqual(out["files"], [*self.PUBLISHED["files"], self.ENTRY])
+        self.assertEqual([c["name"] for c in out["credits"]], ["GBIF occurrence and taxonomy data", "iNaturalist common names"])
+        self.assertEqual(len(self.PUBLISHED["files"]), 1, "the published manifest is not changed")
+
+    def test_add_names_replaces_an_earlier_names_entry(self):
+        once = manifest.add_names(self.PUBLISHED, self.ENTRY, self.CREDITS)
+        newer = {**self.ENTRY, "sha256": "c" * 64}
+        twice = manifest.add_names(once, newer, self.CREDITS)
+        self.assertEqual([f for f in twice["files"] if f["name"] == "names.json"], [newer])
+        self.assertEqual(len(twice["credits"]), 2)
+
+    def test_check_file_accepts_the_published_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "candidates.json")
+            with open(path, "wb") as fh:
+                fh.write(b"abc")
+            entry = manifest.file_entry(path, "all")
+            published = {"files": [entry]}
+            manifest.check_file(published, "candidates.json", path)
+            with open(path, "wb") as fh:
+                fh.write(b"abd")
+            with self.assertRaises(ValueError):
+                manifest.check_file(published, "candidates.json", path)
+            with self.assertRaises(ValueError):
+                manifest.check_file({"files": []}, "candidates.json", path)
+
+    def test_add_names_refuses_another_file(self):
+        with self.assertRaises(ValueError):
+            manifest.add_names(self.PUBLISHED, {**self.ENTRY, "name": "candidates.json"}, [])
+        with self.assertRaises(ValueError):
+            manifest.add_names(self.PUBLISHED, {**self.ENTRY, "engine": "coreml"}, [])
+
+
 if __name__ == "__main__":
     unittest.main()

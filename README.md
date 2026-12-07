@@ -27,6 +27,12 @@ older one latest.
 
 Each release's notes list its parts' credits and licences.
 
+`names.json` holds common names in the app's other languages for the
+candidates outside the app's built-in catalogue, from GBIF and iNaturalist
+(`names.py`). It is not one of the naming files, so it never changes the
+measured bars. `add_names.py` adds it to a published pack under the same
+version; a device that has the pack then downloads only that file.
+
 ## Running the pipeline
 
 The pipeline builds the app's own `VisionPipeline.swift` into its vision
