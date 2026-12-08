@@ -180,6 +180,36 @@ class OnnxRunTests(unittest.TestCase):
 
 
 
+class PackPhotoFieldsTests(unittest.TestCase):
+    """What the pack said about one photo, for comparing other namers."""
+
+    NAMER = argparse.Namespace(candidates=[{"gbifKey": 111}, {"gbifKey": 2384533}], index={111: 0, 2384533: 1})
+    ROW = {"gbif_key": "2384533"}
+
+    def test_a_photo_with_no_box_is_not_named_but_keeps_its_label_in_pack(self):
+        f = score.pack_photo_fields(self.ROW, None, SURER, 64, self.NAMER)
+        self.assertEqual(
+            f,
+            {"named": False, "confident": False, "top1_right": False, "top_gbif_key": None, "in_pack": True, "side": None},
+        )
+
+    def test_a_label_the_pack_does_not_carry_is_not_in_pack(self):
+        f = score.pack_photo_fields({"gbif_key": "999"}, None, SURER, 64, self.NAMER)
+        self.assertFalse(f["in_pack"])
+
+    def test_a_crop_reports_its_top_candidate_side_and_naming(self):
+        c = dict(crop(0.9, 0.9, True), top_index=1, side=180)
+        f = score.pack_photo_fields(self.ROW, c, SURER, 64, self.NAMER)
+        self.assertEqual((f["top1_right"], f["top_gbif_key"], f["side"]), (True, 2384533, 180))
+        self.assertEqual(f["named"], bars.named([c["with"]], SURER, min_side=64)[0])
+        self.assertFalse(f["confident"])
+
+    def test_a_wrong_top_candidate_below_the_bar_is_neither_named_nor_right(self):
+        c = dict(crop(0.5, 0.5, False), top_index=0, side=90)
+        f = score.pack_photo_fields(self.ROW, c, SURER, 64, self.NAMER)
+        self.assertEqual((f["named"], f["top1_right"], f["top_gbif_key"]), (False, False, 111))
+
+
 class EvaluateHelperTests(unittest.TestCase):
     def test_each_held_out_junk_crop_is_paired_with_its_own_result(self):
         crops = [{"row": {"detector": "cfd", "id": "7", "box": "0"}}, {"row": {"detector": "mega", "id": "7", "box": "1"}}]
