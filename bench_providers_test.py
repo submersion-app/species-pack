@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Unit tests for bench_providers.py: model configurations, the prompt,
+and the Claude provider's requests and answers, against fake clients."""
+
+import importlib.util
+import json
+import os
+import sys
+import unittest
+from types import SimpleNamespace as NS
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+_spec = importlib.util.spec_from_file_location("bench_providers", os.path.join(_HERE, "bench_providers.py"))
+bench_providers = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bench_providers)
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
+ROW = {"region": "red-sea", "lat": "29.4", "lon": "34.6", "label_name": "Ctenochaetus striatus", "gbif_key": "1"}
+OPUS = bench_providers.parse_config("claude:claude-opus-5-5")
+
+
+def usage(i=100, o=20, cache_read=0, cache_write=0):
+    return NS(input_tokens=i, output_tokens=o, cache_read_input_tokens=cache_read, cache_creation_input_tokens=cache_write)
+
+
+def message(stop="end_turn", text='{"scientific_name": "Ctenochaetus striatus", "confidence": 0.9}', u=None, details=None):
+    content = [NS(type="thinking", thinking=""), NS(type="text", text=text)] if text is not None else []
+    return NS(stop_reason=stop, stop_details=details, content=content, usage=u or usage())
+
+
+class ConfigTests(unittest.TestCase):
+    def test_a_claude_config_defaults_to_medium_effort(self):
+        self.assertEqual(OPUS.slug, "claude:claude-opus-5-5:effort=medium")
+
+    def test_a_slug_parses_back_to_the_same_config(self):
+        high = bench_providers.parse_config("claude:claude-haiku-5-5:effort=high")
+        self.assertEqual(bench_providers.parse_config(high.slug), high)
+        self.assertEqual(dict(high.settings), {"effort": "high"})
+
+    def test_an_unknown_provider_is_refused(self):
+        with self.assertRaises(ValueError):
+            bench_providers.provider_for(bench_providers.parse_config("nobody:model-x"))
+
+
+class PromptTests(unittest.TestCase):
+    def test_the_prompt_rounds_the_place_and_never_names_the_label(self):
+        text = bench_providers.prompt_text(ROW)
+        self.assertIn("Region: red sea, near latitude 29, longitude 35.", text)
+        self.assertNotIn("Ctenochaetus", text)
+
+
+class ClaudeRequestTests(unittest.TestCase):
+    def test_the_request_carries_the_real_media_type_effort_and_schema(self):
+        p = bench_providers.ClaudeProvider(client=object()).request_params(OPUS, ROW, PNG)
+        image = p["messages"][0]["content"][0]
+        self.assertEqual(image["source"]["media_type"], "image/png")
+        self.assertEqual(p["max_tokens"], 16000)
+        self.assertEqual(p["model"], "claude-opus-5-5")
+        self.assertEqual(
+            p["output_config"], {"effort": "medium", "format": {"type": "json_schema", "schema": bench_providers.ANSWER_SCHEMA}}
+        )
+        self.assertNotIn("fallbacks", p)
+
+
+class ClaudeAnswerTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = bench_providers.ClaudeProvider(client=object())
+
+    def test_an_answer_is_read_from_the_text_block(self):
+        a = self.provider.answer_from_message(message())
+        self.assertEqual((a.status, a.name, a.confidence, a.tokens_in, a.tokens_out), ("ok", "Ctenochaetus striatus", 0.9, 100, 20))
+
+    def test_cache_reads_and_writes_count_as_input(self):
+        a = self.provider.answer_from_message(message(u=usage(100, 20, cache_read=30, cache_write=5)))
+        self.assertEqual(a.tokens_in, 135)
+
+    def test_a_refusal_is_recorded_with_its_category(self):
+        a = self.provider.answer_from_message(message(stop="refusal", text=None, details=NS(category="bio")))
+        self.assertEqual((a.status, a.name, a.confidence, a.note), ("refusal", None, None, "bio"))
+
+    def test_a_cut_off_answer_is_truncated(self):
+        a = self.provider.answer_from_message(message(stop="max_tokens", text='{"scientific'))
+        self.assertEqual((a.status, a.name), ("truncated", None))
+
+    def test_asking_sends_the_request_and_reads_the_answer(self):
+        sent = []
+        client = NS(messages=NS(create=lambda **kw: sent.append(kw) or message()))
+        a = bench_providers.ClaudeProvider(client=client).ask(OPUS, ROW, PNG)
+        self.assertEqual((a.status, len(sent), sent[0]["model"]), ("ok", 1, "claude-opus-5-5"))
+
+
+class BatchTests(unittest.TestCase):
+    def test_chunks_stay_under_the_limit(self):
+        size = lambda x: x  # noqa: E731
+        self.assertEqual(bench_providers.chunk_by_size([60, 60, 60], size, 100), [[60], [60], [60]])
+        self.assertEqual(bench_providers.chunk_by_size([40, 40, 40], size, 100), [[40, 40], [40]])
+        self.assertEqual(bench_providers.chunk_by_size([], size, 100), [])
+
+    def test_submitting_splits_large_batches_and_returns_every_id(self):
+        created = []
+
+        def create(requests):
+            created.append(requests)
+            return NS(id=f"batch_{len(created)}")
+
+        client = NS(messages=NS(batches=NS(create=create)))
+        provider = bench_providers.ClaudeProvider(client=client)
+        items = [(f"photo_{i}", ROW, PNG) for i in range(3)]
+        one = len(json.dumps({"custom_id": "photo_0", "params": provider.request_params(OPUS, ROW, PNG)}))
+        ids = provider.submit_batches(OPUS, items, limit=one * 2 + 1)
+        self.assertEqual(ids, ["batch_1", "batch_2"])
+        self.assertEqual([r["custom_id"] for r in created[0]], ["photo_0", "photo_1"])
+
+    def test_batch_results_map_errors_to_exceptions(self):
+        results = [
+            NS(custom_id="a", result=NS(type="succeeded", message=message())),
+            NS(custom_id="b", result=NS(type="errored", error=NS(type="api_error"))),
+            NS(custom_id="c", result=NS(type="expired")),
+        ]
+        client = NS(messages=NS(batches=NS(results=lambda batch_id: iter(results), retrieve=lambda batch_id: NS(processing_status="ended"))))
+        provider = bench_providers.ClaudeProvider(client=client)
+        out = provider.batch_answers("batch_1")
+        self.assertEqual(out["a"].status, "ok")
+        self.assertIsInstance(out["b"], Exception)
+        self.assertIsInstance(out["c"], Exception)
+        self.assertEqual(provider.batch_state("batch_1"), "ended")
+
+
+if __name__ == "__main__":
+    unittest.main()

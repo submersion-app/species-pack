@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""The cloud model benchmark's providers: what a model is asked, how its
+answer is read, and one class per provider. Claude is the first; another
+provider is a class with the same methods, added to PROVIDERS.
+
+A provider's SDK is imported only when that provider makes a call, so the
+tests and every offline command run without it. Changing what a model is
+asked (SYSTEM, prompt_text, ANSWER_SCHEMA) bumps PROMPT_VERSION, which
+starts a new series in the history.
+"""
+
+import base64
+import json
+import os
+import sys
+from dataclasses import dataclass
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bench_photos  # noqa: E402
+
+PROMPT_VERSION = 1
+MAX_TOKENS = 16000
+# The Message Batches API takes at most 256 MB per batch; stay well under.
+MAX_BATCH_BYTES = 200_000_000
+DEFAULT_SETTINGS = {"claude": {"effort": "medium"}}
+
+SYSTEM = (
+    "You identify marine life in underwater photos for a dive log app. "
+    "Name the main animal (or coral, or plant) the photo is of. Give the "
+    "scientific name at species level when you can. Your confidence is the "
+    "probability, from 0 to 1, that your species is right. Be calibrated: a "
+    "wrong answer given with high confidence is worse than a low-confidence one."
+)
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "scientific_name": {"type": "string"},
+        "confidence": {"type": "number"},
+    },
+    "required": ["scientific_name", "confidence"],
+    "additionalProperties": False,
+}
+
+
+def prompt_text(row):
+    """The question asked about one photo: its region and rounded place,
+    never anything that hints at the label."""
+    region = row["region"].replace("-", " ")
+    lat, lon = round(float(row["lat"])), round(float(row["lon"]))
+    return f"Region: {region}, near latitude {lat}, longitude {lon}.\nWhat species is this?"
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    provider: str
+    model: str
+    settings: tuple = ()
+
+    @property
+    def slug(self):
+        return ":".join([self.provider, self.model] + [f"{k}={v}" for k, v in self.settings])
+
+
+def parse_config(text):
+    """`provider:model[:key=value...]`, with the provider's default
+    settings filled in."""
+    provider, model, *rest = text.split(":")
+    settings = dict(DEFAULT_SETTINGS.get(provider, {}))
+    for part in rest:
+        key, _, value = part.partition("=")
+        settings[key] = value
+    return ModelConfig(provider, model, tuple(sorted(settings.items())))
+
+
+@dataclass(frozen=True)
+class Answer:
+    status: str  # ok, refusal or truncated
+    name: str | None
+    confidence: float | None
+    tokens_in: int
+    tokens_out: int
+    note: str = ""
+
+
+def chunk_by_size(items, size_of, limit=MAX_BATCH_BYTES):
+    """`items` in order, split so each chunk's sizes sum to at most `limit`
+    (an item larger than the limit goes alone)."""
+    chunks, current, total = [], [], 0
+    for item in items:
+        size = size_of(item)
+        if current and total + size > limit:
+            chunks.append(current)
+            current, total = [], 0
+        current.append(item)
+        total += size
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+class ClaudeProvider:
+    def __init__(self, client=None):
+        self._given = client
+
+    def _client(self):
+        if self._given is None:
+            import anthropic
+
+            self._given = anthropic.Anthropic()
+        return self._given
+
+    def request_params(self, config, row, image):
+        settings = dict(config.settings)
+        return {
+            "model": config.model,
+            "max_tokens": MAX_TOKENS,
+            "system": SYSTEM,
+            "output_config": {
+                "effort": settings.get("effort", "medium"),
+                "format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
+            },
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": bench_photos.media_type(image),
+                                "data": base64.standard_b64encode(image).decode("ascii"),
+                            },
+                        },
+                        {"type": "text", "text": prompt_text(row)},
+                    ],
+                }
+            ],
+        }
+
+    def answer_from_message(self, message):
+        u = message.usage
+        tokens_in = (
+            (u.input_tokens or 0) + (getattr(u, "cache_read_input_tokens", 0) or 0) + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+        )
+        tokens_out = u.output_tokens or 0
+        if message.stop_reason == "refusal":
+            category = getattr(message.stop_details, "category", None) if message.stop_details else None
+            return Answer("refusal", None, None, tokens_in, tokens_out, category or "")
+        if message.stop_reason == "max_tokens":
+            return Answer("truncated", None, None, tokens_in, tokens_out)
+        text = next((b.text for b in message.content if b.type == "text"), "")
+        data = json.loads(text)
+        return Answer("ok", data["scientific_name"], float(data["confidence"]), tokens_in, tokens_out)
+
+    def ask(self, config, row, image):
+        return self.answer_from_message(self._client().messages.create(**self.request_params(config, row, image)))
+
+    def submit_batches(self, config, items, limit=MAX_BATCH_BYTES):
+        """Submits `(custom_id, row, image)` items as as many batches as the
+        size limit needs; returns the batch ids in order."""
+        requests = [{"custom_id": cid, "params": self.request_params(config, row, image)} for cid, row, image in items]
+        chunks = chunk_by_size(requests, lambda r: len(json.dumps(r)), limit)
+        return [self._client().messages.batches.create(requests=chunk).id for chunk in chunks]
+
+    def batch_state(self, batch_id):
+        return self._client().messages.batches.retrieve(batch_id).processing_status
+
+    def batch_answers(self, batch_id):
+        """Each request's Answer, or an exception for one that failed,
+        expired or was cancelled (to be asked again)."""
+        out = {}
+        for result in self._client().messages.batches.results(batch_id):
+            kind = result.result.type
+            if kind == "succeeded":
+                try:
+                    out[result.custom_id] = self.answer_from_message(result.result.message)
+                except (ValueError, KeyError) as e:
+                    out[result.custom_id] = e
+            else:
+                error = getattr(result.result, "error", None)
+                out[result.custom_id] = RuntimeError(f"{kind}: {getattr(error, 'type', '')}".rstrip(": "))
+        return out
+
+
+PROVIDERS = {"claude": ClaudeProvider}
+
+
+def provider_for(config, client=None):
+    if config.provider not in PROVIDERS:
+        raise ValueError(f"no provider called {config.provider}; known: {', '.join(sorted(PROVIDERS))}")
+    return PROVIDERS[config.provider](client=client)
