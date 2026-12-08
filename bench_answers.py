@@ -12,6 +12,7 @@ import dataclasses
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +24,10 @@ ROOT = os.path.join(app_repo.BUILD, "benchmark")
 
 
 def _safe(slug):
-    return slug.replace(":", "_").replace("=", "_")
+    """The slug as a single file name: anything but letters, digits, dots,
+    underscores and hyphens becomes `_`, so no part of it can be a path
+    separator and the name stays inside the benchmark folder."""
+    return re.sub(r"[^A-Za-z0-9._-]", "_", slug)
 
 
 def answers_path(config, root=ROOT):

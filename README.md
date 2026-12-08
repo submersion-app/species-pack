@@ -79,8 +79,10 @@ python3.14 -I benchmark.py run --pack PACK --models claude:claude-haiku-5-5,clau
 python3.14 -I benchmark.py run --pack PACK --models claude:claude-haiku-5-5,claude:claude-opus-5-5
 ```
 
-Answers are stored under `build/benchmark/`, so a rerun pays only for what
-is new, and `benchmark.py report` redraws the report from them. Prices,
+`--max-usd` stops a run whose estimate is over a ceiling; it checks the
+estimate, not actual spend, and the first run guesses the tokens per photo,
+so a trial first makes later estimates closer. Answers are stored under
+`build/benchmark/`, so a rerun pays only for what is new, and `benchmark.py report` redraws the report from them. Prices,
 and each model's training cutoff when known, are in
 `benchmarks/prices.json`.
 

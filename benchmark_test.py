@@ -45,6 +45,7 @@ class FakeProvider:
     fail_model = None
 
     def submit_batches(self, config, items, limit=None, on_submitted=None):
+        items = list(items)
         chunks = [items[: len(items) // 2], items[len(items) // 2 :]] if FakeProvider.fail_second_batch else [items]
         ids = []
         for n, chunk in enumerate(chunks):
@@ -383,6 +384,17 @@ class BenchmarkTests(unittest.TestCase):
         calls = len(FakeProvider.calls)
         self.assertEqual(self.run_bench(offline=True), 0)
         self.assertEqual(len(FakeProvider.calls), calls)
+
+    def test_the_spending_option_says_it_caps_the_estimate(self):
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer), self.assertRaises(SystemExit):
+            benchmark.main(["run", "--help"])
+        text = " ".join(buffer.getvalue().split())
+        self.assertIn("--max-usd", text)
+        self.assertIn("estimate", text[text.index("--max-usd") :])
 
     def test_fingerprinting_refuses_to_overwrite_without_force(self):
         with self.assertRaises(SystemExit):

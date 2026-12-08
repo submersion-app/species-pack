@@ -243,7 +243,7 @@ def run(
         out(f"total about ${total:.2f} ({'batches, half price' if batch else 'direct'})")
         if any(todos.values()):
             if max_usd is not None and total > max_usd:
-                raise SystemExit(f"the estimate ${total:.2f} is over --max-usd {max_usd}")
+                raise SystemExit(f"the estimate ${total:.2f} is over --max-usd {max_usd} (the estimate, not a cap on what is spent)")
             if not yes and ask("Go? [y/N] ").strip().lower() != "y":
                 raise SystemExit("stopped before any paid call")
             for c in configs:
@@ -252,10 +252,12 @@ def run(
                     continue
                 path = bench_answers.answers_path(c, root=root)
                 if batch:
-                    items = []
-                    for row, sha in todo:
-                        with open(bench_photos.photo_path(photo_dir, row), "rb") as f:
-                            items.append((bench_photos.photo_key(row), row, f.read()))
+                    def items(todo=todo):
+                        # Read one photo at a time, as each request is built.
+                        for row, _ in todo:
+                            with open(bench_photos.photo_path(photo_dir, row), "rb") as f:
+                                yield (bench_photos.photo_key(row), row, f.read())
+
                     # The items are saved before anything is submitted and each
                     # batch id as soon as it exists, so a failure partway never
                     # loses a batch already paid for.
@@ -267,7 +269,7 @@ def run(
                         pending["batches"].append(batch_id)
                         bench_answers.save_pending(pending_file, pending)
 
-                    ids = providers[c.slug].submit_batches(c, items, on_submitted=submitted)
+                    ids = providers[c.slug].submit_batches(c, items(), on_submitted=submitted)
                     out(f"{c.slug}: submitted {len(ids)} batches; an interrupted run collects them next time")
                     _collect(providers[c.slug], c, path, pending_file, ids, pending["items"], sleep, c.slug, errors[c.slug], out)
                 else:
@@ -395,7 +397,12 @@ def main(argv=None):
         p.add_argument("--limit", type=int)
         if name == "run":
             p.add_argument("--direct", action="store_true", help="ask directly instead of by batches")
-            p.add_argument("--max-usd", type=float)
+            p.add_argument(
+                "--max-usd",
+                type=float,
+                help="stop before any call when the estimated cost is over this; it checks the estimate, "
+                "not actual spend, which can be higher (the first run guesses tokens per photo)",
+            )
             p.add_argument("--yes", action="store_true", help="skip the cost confirmation")
     args = parser.parse_args(argv)
     if args.command == "fingerprint":

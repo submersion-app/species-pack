@@ -33,6 +33,13 @@ class AnswerStoreTests(unittest.TestCase):
         self.assertNotIn("=", folder)
         self.assertTrue(self.path.endswith(f"prompt-{bench_providers.PROMPT_VERSION}.jsonl"))
 
+    def test_no_model_name_can_place_a_file_outside_the_root(self):
+        odd = bench_providers.ModelConfig("claude", "../" * 12 + "tmp/x", (("effort", "../" * 12 + "y"),))
+        for path in (bench_answers.answers_path(odd, root=self.dir.name), bench_answers.pending_path(odd, root=self.dir.name)):
+            real = os.path.realpath(path)
+            self.assertEqual(os.path.commonpath([real, os.path.realpath(self.dir.name)]), os.path.realpath(self.dir.name))
+            self.assertNotIn("..", os.path.relpath(real, os.path.realpath(self.dir.name)).split(os.sep))
+
     def test_nothing_stored_reads_as_empty(self):
         self.assertEqual(bench_answers.load_answers(self.path), {})
 

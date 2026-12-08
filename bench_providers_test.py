@@ -38,6 +38,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(bench_providers.parse_config(high.slug), high)
         self.assertEqual(dict(high.settings), {"effort": "high"})
 
+    def test_a_model_or_setting_that_could_be_a_path_is_refused(self):
+        for text in ("claude:foo/../../tmp", "claude:..", "claude:a\\b", "claude:claude-opus-5-5:effort=../x"):
+            with self.assertRaises(ValueError, msg=text):
+                bench_providers.parse_config(text)
+
     def test_an_unknown_provider_is_refused(self):
         with self.assertRaises(ValueError):
             bench_providers.provider_for(bench_providers.parse_config("nobody:model-x"))
@@ -155,6 +160,26 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(ConnectionError):
             provider.submit_batches(OPUS, items, limit=one * 2 + 1, on_submitted=reported.append)
         self.assertEqual(reported, ["batch_1"])
+
+    def test_batches_are_built_and_sent_one_at_a_time(self):
+        read, seen_at_create = [], []
+
+        def items():
+            for i in range(6):
+                read.append(i)
+                yield (f"photo_{i}", ROW, PNG)
+
+        def create(requests):
+            seen_at_create.append(len(read))
+            return NS(id=f"batch_{len(seen_at_create)}")
+
+        provider = bench_providers.ClaudeProvider(client=NS(messages=NS(batches=NS(create=create))))
+        one = len(json.dumps({"custom_id": "photo_0", "params": provider.request_params(OPUS, ROW, PNG)}))
+        ids = provider.submit_batches(OPUS, items(), limit=one * 2 + 1)
+        self.assertEqual(ids, ["batch_1", "batch_2", "batch_3"])
+        # Each batch is sent before the photos of the next one are read.
+        self.assertEqual(seen_at_create[0], 3)
+        self.assertLess(seen_at_create[0], 6)
 
     def test_batch_results_map_errors_to_exceptions(self):
         results = [

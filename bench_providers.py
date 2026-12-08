@@ -13,6 +13,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -74,6 +75,10 @@ class ModelConfig:
         return ":".join([self.provider, self.model] + [f"{k}={v}" for k, v in self.settings])
 
 
+# A model name or setting goes into file names: no separators, and not only dots.
+_NAME = re.compile(r"^(?!\.+$)[A-Za-z0-9._-]+$")
+
+
 def parse_config(text):
     """`provider:model[:key=value...]`, with the provider's default
     settings filled in."""
@@ -81,12 +86,16 @@ def parse_config(text):
     if len(parts) < 2 or not parts[0] or not parts[1]:
         raise ValueError(f"a model is provider:model[:key=value], not {text!r}")
     provider, model, *rest = parts
+    if not _NAME.match(model):
+        raise ValueError(f"a model name is letters, digits, dots, underscores and hyphens, not {model!r}")
     settings = dict(DEFAULT_SETTINGS.get(provider, {}))
     known = KNOWN_SETTINGS.get(provider)
     for part in rest:
         key, sep, value = part.partition("=")
         if not sep or not key:
             raise ValueError(f"a setting is key=value, not {part!r} in {text!r}")
+        if not _NAME.match(key) or not _NAME.match(value):
+            raise ValueError(f"a setting is letters, digits, dots, underscores and hyphens, not {part!r}")
         if known is not None and key not in known:
             raise ValueError(f"{provider} has no setting {key!r}; known: {', '.join(sorted(known))}")
         settings[key] = value
@@ -181,16 +190,31 @@ class ClaudeProvider:
         return self.answer_from_message(self._client().messages.create(**self.request_params(config, row, image)))
 
     def submit_batches(self, config, items, limit=MAX_BATCH_BYTES, on_submitted=None):
-        """Submits `(custom_id, row, image)` items as as many batches as the
+        """Submits `(custom_id, row, image)` items (any iterable, read once)
+        as as many batches as the
         size limit needs; returns the batch ids in order. `on_submitted` is
         told each id as soon as its batch exists, so a failure creating a
         later batch never loses one already paid for."""
-        requests = [{"custom_id": cid, "params": self.request_params(config, row, image)} for cid, row, image in items]
         ids = []
-        for chunk in chunk_by_size(requests, lambda r: len(json.dumps(r)), limit):
+
+        def send(chunk):
             ids.append(self._client().messages.batches.create(requests=chunk).id)
             if on_submitted:
                 on_submitted(ids[-1])
+
+        # Requests are built as the items are read, and each batch is sent
+        # as soon as it is full, so at most one batch is in memory at a time.
+        chunk, total = [], 0
+        for cid, row, image in items:
+            request = {"custom_id": cid, "params": self.request_params(config, row, image)}
+            size = len(json.dumps(request))
+            if chunk and total + size > limit:
+                send(chunk)
+                chunk, total = [], 0
+            chunk.append(request)
+            total += size
+        if chunk:
+            send(chunk)
         return ids
 
     def batch_state(self, batch_id):
