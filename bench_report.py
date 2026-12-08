@@ -94,7 +94,7 @@ def render_history(records):
         lines += [
             f"## Series: test set {testset[:12]}, prompt {prompt}, grading {grading}",
             "",
-            "| Date | Model | Pack | Answered | Top-1 pack | Top-1 cloud | Extra right (second opinion) | $/photo (list) | $ per extra right |",
+            "| Date | Model | On-device pack | Answered | Top-1 on-device | Top-1 cloud | Extra right (second opinion) | $/photo (list) | $ per extra right |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for rec in sorted(series[(testset, prompt, grading)], key=lambda r: (r["date"], r["config"])):
@@ -114,7 +114,7 @@ def _pair(rates):
 
 def _summary_tables(results, which):
     accuracy = [
-        "| Model | Photos | Answered | Top-1 pack | Top-1 cloud | p | Top-1 genus, pack / cloud | Pack coverage | Pack precision | At pack coverage: cloud coverage, precision | At pack precision: cloud coverage, precision | Confidently wrong, pack / cloud |",
+        "| Model | Photos | Answered | Top-1 on-device | Top-1 cloud | p | Top-1 genus, on-device / cloud | On-device coverage | On-device precision | At on-device coverage: cloud coverage, precision | At on-device precision: cloud coverage, precision | Confidently wrong, on-device / cloud |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     second = [
@@ -149,7 +149,7 @@ def _cell(value):
 def _photo_list(entries):
     if not entries:
         return ["None.", ""]
-    lines = ["| Photo | Label | Group | Pack said (GBIF key) | Cloud said | Confidence |", "| --- | --- | --- | --- | --- | --- |"]
+    lines = ["| Photo | Label | Group | On-device said (GBIF key) | Cloud said | Confidence |", "| --- | --- | --- | --- | --- | --- |"]
     for e in entries:
         conf = "n/a" if e["confidence"] is None else f"{e['confidence']:.2f}"
         lines.append(
@@ -167,22 +167,23 @@ def render_report(meta, results, everyone_wrong):
     lines = [
         f"# Cloud model benchmark, {meta['date']}",
         "",
-        f"Pack {meta['pack_version']} ({meta['pack_setup']}). Test set {meta['testset'][:12]}, prompt {meta['prompt_version']}, "
+        f"On-device model: species pack {meta['pack_version']}, setup {meta['pack_setup']}, as the app runs it. "
+        f"Test set {meta['testset'][:12]}, prompt {meta['prompt_version']}, "
         f"grading {meta['grading_version']}. {meta['photos_left_out']} photos left out (missing, changed, never "
         f"fingerprinted or not an image a model reads).{trial}",
         "",
-        "Rates carry 95% intervals. p is the paired test between the pack and the cloud model on the same photos. "
-        "The second opinion keeps the pack's confident names and uses the cloud model's answer for the rest only "
-        "when it is at least as accurate as the pack's names.",
+        "Rates carry 95% intervals. p is the paired test between the on-device model and the cloud model on the same photos. "
+        "The second opinion keeps the on-device model's confident names and uses the cloud model's answer for the rest only "
+        "when it is at least as accurate as the on-device model's names.",
         "",
         "Matched comparisons show the coverage and precision the cloud model actually reached: confidences come in steps, "
-        "so a cut-off matched to the pack's coverage can name fewer photos. Cloud names' precision is the precision of the "
+        "so a cut-off matched to the on-device model's coverage can name fewer photos. Cloud names' precision is the precision of the "
         "names the second opinion takes from the cloud model alone.",
         "",
         "## All photos",
         "",
         *_summary_tables(results, "all"),
-        "## Species the pack carries",
+        "## Species the on-device pack carries",
         "",
         *_summary_tables(results, "in_pack"),
     ]
@@ -192,7 +193,7 @@ def render_report(meta, results, everyone_wrong):
             lines += [
                 f"### By {name}",
                 "",
-                f"| {name.capitalize()} | Photos | Top-1 pack | Top-1 cloud | Pack coverage, precision | Second opinion coverage, precision | Extra right |",
+                f"| {name.capitalize()} | Photos | Top-1 on-device | Top-1 cloud | On-device coverage, precision | Second opinion coverage, precision | Extra right |",
                 "| --- | --- | --- | --- | --- | --- | --- |",
             ]
             for k, f in groups.items():
@@ -214,11 +215,11 @@ def render_report(meta, results, everyone_wrong):
         else:
             lines += [
                 f"Cutoff {leak['cutoff']}: top-1 cloud {pct(leak['before']['top1']['cloud'])} before, "
-                f"{pct(leak['after']['top1']['cloud'])} after (pack {pct(leak['before']['top1']['pack'])} and "
+                f"{pct(leak['after']['top1']['cloud'])} after (on-device {pct(leak['before']['top1']['pack'])} and "
                 f"{pct(leak['after']['top1']['pack'])}).",
                 "",
             ]
-        lines += ["### Cloud right, pack wrong", "", *_photo_list(res["lists"]["cloud_right_pack_wrong"])]
-        lines += ["### Species the pack does not carry, cloud right", "", *_photo_list(res["lists"]["not_in_pack_cloud_right"])]
-    lines += ["## Everyone wrong", "", "The pack and every model got these wrong: hard photos, or wrong labels.", "", *_photo_list(everyone_wrong)]
+        lines += ["### Cloud right, on-device wrong", "", *_photo_list(res["lists"]["cloud_right_pack_wrong"])]
+        lines += ["### Species the on-device pack does not carry, cloud right", "", *_photo_list(res["lists"]["not_in_pack_cloud_right"])]
+    lines += ["## Everyone wrong", "", "The on-device model and every cloud model got these wrong: hard photos, or wrong labels.", "", *_photo_list(everyone_wrong)]
     return "\n".join(lines)

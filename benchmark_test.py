@@ -351,7 +351,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_the_report_shows_genus_and_paid_second_opinion_costs(self):
         self.run_bench()
         text = self.read_text(os.path.join(self.root, "report.md"))
-        self.assertIn("Top-1 genus, pack / cloud", text)
+        self.assertIn("Top-1 genus, on-device / cloud", text)
         self.assertIn("$ per extra right, paid", text)
 
     def test_a_changed_photo_is_never_sent(self):
