@@ -189,7 +189,11 @@ def compare(photos, price, cuts=None):
     sent = sum(1 for p in photos if not p.pack["confident"])
     extra_right = sum(combined_right) - sum(pack_named_right)
 
-    sent_cost_list = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, False) for p in answered if not p.pack["confident"])
+    sent_answered = [p for p in answered if not p.pack["confident"]]
+    sent_cost_list = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, False) for p in sent_answered)
+    sent_cost_paid = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, bool(p.cloud.get("batch"))) for p in sent_answered)
+    pack_genus = [bool(p.pack.get("genus_right", p.pack["top1_right"])) for p in photos]
+    cloud_genus = [bool(p.cloud and p.cloud.get("status") == "ok" and p.cloud.get("genus_ok")) for p in photos]
     per_photo_list = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, False) for p in answered) / len(answered) if answered else 0.0
     per_photo_paid = (
         sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, bool(p.cloud.get("batch"))) for p in answered) / len(answered)
@@ -216,6 +220,7 @@ def compare(photos, price, cuts=None):
             "precision": _rate(sum(pack_named_right), sum(p.pack["named"] for p in photos)),
         },
         "top1": {"pack": _rate(sum(pack_top1), n), "cloud": _rate(sum(cloud_top1), n), "p": _paired(pack_top1, cloud_top1)},
+        "top1_genus": {"pack": _rate(sum(pack_genus), n), "cloud": _rate(sum(cloud_genus), n), "p": _paired(pack_genus, cloud_genus)},
         "matched_coverage": matched("coverage"),
         "matched_precision": matched("precision"),
         "confidently_wrong": {
@@ -241,6 +246,9 @@ def compare(photos, price, cuts=None):
             "second_opinion_per_photo_list": sent_cost_list / n if n else 0.0,
             "second_opinion_per_trip_list": sent_cost_list / n * TRIP_PHOTOS if n else 0.0,
             "per_extra_right_list": sent_cost_list / extra_right if extra_right > 0 else None,
+            "second_opinion_per_photo_paid": sent_cost_paid / n if n else 0.0,
+            "second_opinion_per_trip_paid": sent_cost_paid / n * TRIP_PHOTOS if n else 0.0,
+            "per_extra_right_paid": sent_cost_paid / extra_right if extra_right > 0 else None,
         },
     }
 

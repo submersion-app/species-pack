@@ -126,6 +126,16 @@ def _ask_direct(provider, config, todo, path, photo_dir, slug, errors, out):
         list(pool.map(one, todo))
 
 
+def _pack_genus_right(entry, row, grader):
+    """Whether the pack's top candidate is in the label's genus, graded
+    through GBIF as the cloud's answers are."""
+    if entry["top1_right"]:
+        return True
+    if entry.get("top_gbif_key") is None:
+        return False
+    return grader.truth(str(entry["top_gbif_key"]))[1] == grader.truth(row["gbif_key"])[1]
+
+
 def _cloud(record, row, grader):
     if record is None:
         return None
@@ -180,7 +190,14 @@ def run(
     if not os.path.exists(hashes_path):
         raise SystemExit(f"no photo fingerprints at {hashes_path}: run benchmark.py fingerprint first")
 
-    rows = bench_photos.compared_rows(testset.read_rows(csv_path), entries)
+    all_rows = testset.read_rows(csv_path)
+    unscored = bench_photos.unscored_rows(all_rows, entries)
+    if unscored:
+        raise SystemExit(
+            f"score.py has no result for {len(unscored)} underwater test photos (for example {unscored[:3]}), "
+            "so which photos are held out cannot be told: rerun score.py on this test set"
+        )
+    rows = bench_photos.compared_rows(all_rows, entries)
     relabelled = sorted(r["id"] for r in rows if str(entries[r["id"]].get("gbif_key")) != r["gbif_key"])
     if relabelled:
         # The pack was scored against the old label: grading the cloud against
@@ -279,7 +296,7 @@ def run(
                         label=r["label_name"],
                         in_pack=e["in_pack"],
                         side=e["side"],
-                        pack=e,
+                        pack=dict(e, genus_right=_pack_genus_right(e, r, grader)),
                         cloud=_cloud(stored.get((key, fingerprints[key])), r, grader),
                     )
                 )
@@ -332,23 +349,27 @@ def run(
         out("no photo was compared, so this run was not added to the history")
         status = 1
     elif not limit and not offline:
-        added = 0
-        for c, res in zip(configs, results):
-            unanswered = res["figures"]["all"]["photos"] - res["figures"]["all"]["answered"]
-            if unanswered:
-                # A partial run would count every missing answer as wrong and
-                # could not be told from a complete one later.
-                out(f"{c.slug}: {unanswered} photos have no answer, so this run was not added to the history; run again to ask them")
-                status = 1
-                continue
-            record_meta = {k: v for k, v in meta.items() if k != "limit"}
-            record_meta.update({"config": c.slug, "prices": prices[c.model]})
-            bench_report.append_history(bench_report.history_record(record_meta, res["figures"]), history)
-            added += 1
-        if added:
+        incomplete = [
+            (c.slug, res["figures"]["all"]["photos"] - res["figures"]["all"]["answered"])
+            for c, res in zip(configs, results)
+            if res["figures"]["all"]["photos"] > res["figures"]["all"]["answered"]
+        ]
+        if incomplete:
+            # A partial run would count every missing answer as wrong, and
+            # adding only the complete models would add them again when the
+            # rerun fills the gaps: the run is recorded whole or not at all.
+            for slug, unanswered in incomplete:
+                out(f"{slug}: {unanswered} photos have no answer")
+            out("so this run was not added to the history, for any of its models; run again to ask them")
+            status = 1
+        else:
+            for c, res in zip(configs, results):
+                record_meta = {k: v for k, v in meta.items() if k != "limit"}
+                record_meta.update({"config": c.slug, "prices": prices[c.model]})
+                bench_report.append_history(bench_report.history_record(record_meta, res["figures"]), history)
             with open(page, "w", encoding="utf-8") as f:
                 f.write(bench_report.render_history(bench_report.read_history(history)))
-            out(f"added {added} records to {history}")
+            out(f"added {len(configs)} records to {history}")
     return status
 
 

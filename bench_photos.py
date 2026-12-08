@@ -125,17 +125,21 @@ def check_photos(rows, photo_dir, hashes):
     return usable, problems
 
 
+def _comparable(r):
+    return r["source"] == "inaturalist" and r["underwater"] == "yes" and r["sample"] == "natural"
+
+
+def unscored_rows(rows, per_photo):
+    """The ids of comparable rows score.py has no entry for: its
+    per_photo.json is incomplete or older than the test set, and the
+    held-out set cannot be told."""
+    return sorted(r["id"] for r in rows if _comparable(r) and r["id"] not in per_photo)
+
+
 def compared_rows(rows, per_photo):
     """The photos both sides are scored on: iNaturalist, underwater, the
     natural sample, and held out from the pack's bars."""
-    return [
-        r
-        for r in rows
-        if r["source"] == "inaturalist"
-        and r["underwater"] == "yes"
-        and r["sample"] == "natural"
-        and per_photo.get(r["id"], {}).get("held_out")
-    ]
+    return [r for r in rows if _comparable(r) and per_photo.get(r["id"], {}).get("held_out")]
 
 
 def trial_subset(rows, n, seed=TRIAL_SEED):

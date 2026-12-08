@@ -36,6 +36,7 @@ def headline(figures):
         "top1_pack": figures["top1"]["pack"],
         "top1_cloud": figures["top1"]["cloud"],
         "top1_p": figures["top1"]["p"],
+        "top1_genus": figures["top1_genus"],
         "matched_coverage": figures["matched_coverage"],
         "matched_precision": figures["matched_precision"],
         "confidently_wrong_pack": figures["confidently_wrong"]["pack"],
@@ -113,19 +114,19 @@ def _pair(rates):
 
 def _summary_tables(results, which):
     accuracy = [
-        "| Model | Photos | Answered | Top-1 pack | Top-1 cloud | p | Pack coverage | Pack precision | At pack coverage: cloud coverage, precision | At pack precision: cloud coverage, precision | Confidently wrong, pack / cloud |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Model | Photos | Answered | Top-1 pack | Top-1 cloud | p | Top-1 genus, pack / cloud | Pack coverage | Pack precision | At pack coverage: cloud coverage, precision | At pack precision: cloud coverage, precision | Confidently wrong, pack / cloud |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     second = [
-        "| Model | Sent to cloud | Second opinion coverage | Second opinion precision | Cloud names' precision | Extra right | p | $/photo list | $/photo paid | $ per 500-photo trip | $ per trip, second opinion | $ per extra right |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Model | Sent to cloud | Second opinion coverage | Second opinion precision | Cloud names' precision | Extra right | p | $/photo list | $/photo paid | $ per 500-photo trip | $ per trip, second opinion | $ per trip, second opinion, paid | $ per extra right | $ per extra right, paid |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for res in results:
         f = res["figures"][which]
         so, cost = f["second_opinion"], f["cost"]
         accuracy.append(
             f"| {res['config']} | {f['photos']} | {f['answered']} | {pct(f['top1']['pack'])} | {pct(f['top1']['cloud'])} | "
-            f"{f['top1']['p']:.3f} | {pct(f['pack']['coverage'])} | {pct(f['pack']['precision'])} | "
+            f"{f['top1']['p']:.3f} | {pct(f['top1_genus']['pack'])} / {pct(f['top1_genus']['cloud'])} | {pct(f['pack']['coverage'])} | {pct(f['pack']['precision'])} | "
             f"{_pair(f['matched_coverage'])} | {_pair(f['matched_precision'])} | "
             f"{pct(f['confidently_wrong']['pack'])} / {pct(f['confidently_wrong']['cloud'])} |"
         )
@@ -133,7 +134,8 @@ def _summary_tables(results, which):
             f"| {res['config']} | {so['sent']} | {pct(so['combined_coverage'])} | {pct(so['combined_precision'])} | "
             f"{pct(so['cloud_precision'])} | {so['extra_right']} | {so['p']:.3f} | {money(cost['per_photo_list'])} | "
             f"{money(cost['per_photo_paid'])} | {money(cost['per_trip_list'], 2)} | {money(cost['second_opinion_per_trip_list'], 2)} | "
-            f"{money(cost['per_extra_right_list'], 3)} |"
+            f"{money(cost['second_opinion_per_trip_paid'], 2)} | {money(cost['per_extra_right_list'], 3)} | "
+            f"{money(cost['per_extra_right_paid'], 3)} |"
         )
     return ["### Accuracy", "", *accuracy, "", "### Second opinion and cost", "", *second, ""]
 

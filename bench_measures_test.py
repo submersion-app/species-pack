@@ -108,6 +108,14 @@ class CompareTests(unittest.TestCase):
         self.assertEqual((r["top1"]["pack"]["hits"], r["top1"]["cloud"]["hits"]), (2, 2))
         self.assertEqual(r["top1"]["p"], 1.0)
 
+    def test_genus_top1_is_reported_for_both_sides(self):
+        a = photo(1, dict(pack(), genus_right=True), cloud(0.5, right=False))
+        a.cloud["genus_ok"] = True
+        b = photo(2, dict(pack(), genus_right=False), cloud(0.5, right=False))
+        b.cloud["genus_ok"] = False
+        r = m.compare([a, b], PRICE)["top1_genus"]
+        self.assertEqual((r["pack"]["hits"], r["cloud"]["hits"]), (1, 1))
+
     def test_a_photo_with_no_box_counts_as_unnamed_by_the_pack(self):
         photos = [photo(1, pack(), cloud(0.9, right=True), side=None)]
         r = m.compare(photos, PRICE)
@@ -153,7 +161,9 @@ class SecondOpinionTests(unittest.TestCase):
                 photos.append(photo(i, pack(named=True, right=False), cloud(0.9, right=True)))
             else:
                 photos.append(photo(i, pack(), cloud(0.9, right=True)))
-        r = m.compare(photos, PRICE)["second_opinion"]
+        whole = m.compare(photos, PRICE)
+        r = whole["second_opinion"]
+        self.assertAlmostEqual(whole["cost"]["per_extra_right_paid"], whole["cost"]["per_extra_right_list"] / 2)
         self.assertEqual(r["sent"], 40)
         self.assertEqual(r["extra_right"], 40)
         self.assertEqual(r["combined_precision"]["value"], 1.0)
@@ -220,6 +230,12 @@ class CostTests(unittest.TestCase):
         r = m.compare([confident, sent], PRICE)["cost"]
         self.assertAlmostEqual(r["second_opinion_per_photo_list"], 0.005)
         self.assertAlmostEqual(r["second_opinion_per_trip_list"], 2.5)
+
+    def test_second_opinion_costs_are_also_given_at_the_price_paid(self):
+        sent = photo(2, pack(), cloud(0.9, right=True, tokens_in=2500, tokens_out=0, batch=True))
+        r = m.compare([sent], PRICE)["cost"]
+        self.assertAlmostEqual(r["second_opinion_per_photo_paid"], 0.005)
+        self.assertAlmostEqual(r["second_opinion_per_trip_paid"], 2.5)
 
     def test_no_gain_has_no_cost_per_extra_right(self):
         photos = [photo(i, pack(named=True, confident=True, right=True), cloud(0.9, right=True)) for i in range(4)]

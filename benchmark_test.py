@@ -37,11 +37,12 @@ class FakeProvider:
 
     def ask(self, config, row, image):
         FakeProvider.calls.append(row["id"])
-        if row["id"] in FakeProvider.fail_ids:
+        if row["id"] in FakeProvider.fail_ids and (FakeProvider.fail_model in (None, config.model)):
             raise RuntimeError("overloaded")
         return bench_providers.Answer("ok", "Right one" if int(row["id"]) % 2 else "Wrong one", 0.9, 1000, 500)
 
     fail_second_batch = False
+    fail_model = None
 
     def submit_batches(self, config, items, limit=None, on_submitted=None):
         chunks = [items[: len(items) // 2], items[len(items) // 2 :]] if FakeProvider.fail_second_batch else [items]
@@ -77,6 +78,7 @@ class BenchmarkTests(unittest.TestCase):
     def setUp(self):
         FakeProvider.calls, FakeProvider.submitted, FakeProvider.fail_ids, FakeProvider.answers = [], [], set(), {}
         FakeProvider.fail_second_batch = False
+        FakeProvider.fail_model = None
         bench_providers.PROVIDERS["fake"] = FakeProvider
         self.dir = tempfile.TemporaryDirectory()
         d = self.dir.name
@@ -141,7 +143,10 @@ class BenchmarkTests(unittest.TestCase):
         self.hashes = os.path.join(d, "hashes.csv")
         bench_photos.write_hashes(self.rows, os.path.join(self.work, "photos"), self.hashes)
         self.prices = os.path.join(d, "prices.json")
-        self.write(self.prices, {"checked": "2026-12-08", "models": {"fake-model": {"input": 1.0, "output": 5.0, "batch_discount": 0.5, "training_cutoff": None}}})
+        self.write(self.prices, {"checked": "2026-12-08", "models": {
+                "fake-model": {"input": 1.0, "output": 5.0, "batch_discount": 0.5, "training_cutoff": None},
+                "fake-model-2": {"input": 1.0, "output": 5.0, "batch_discount": 0.5, "training_cutoff": None},
+            }})
         self.root = os.path.join(d, "bench")
         self.history = os.path.join(d, "history.jsonl")
         self.page = os.path.join(d, "README.md")
@@ -323,6 +328,30 @@ class BenchmarkTests(unittest.TestCase):
         FakeProvider.fail_ids = {"2"}
         self.assertEqual(self.run_bench(limit=6), 1)
         self.assertFalse(os.path.exists(self.history))
+
+    def test_a_held_out_photo_the_scorer_never_scored_is_refused(self):
+        del self.per_photo["both centreCrop"]["4"]
+        self.write(os.path.join(self.work, "per_photo.json"), self.per_photo)
+        with self.assertRaises(SystemExit) as e:
+            self.run_bench(direct=True)
+        self.assertIn("score.py", str(e.exception))
+        self.assertEqual(FakeProvider.calls, [])
+
+    def test_no_model_enters_the_history_while_another_is_incomplete(self):
+        two = [CONFIG, "fake:fake-model-2"]
+        FakeProvider.fail_ids, FakeProvider.fail_model = {"2"}, "fake-model-2"
+        self.assertEqual(self.run_bench(configs=two, direct=True), 1)
+        self.assertFalse(os.path.exists(self.history))
+        FakeProvider.fail_ids = set()
+        self.assertEqual(self.run_bench(configs=two, direct=True), 0)
+        with open(self.history) as f:
+            self.assertEqual(sorted(json.loads(line)["config"] for line in f), [CONFIG, "fake:fake-model-2"])
+
+    def test_the_report_shows_genus_and_paid_second_opinion_costs(self):
+        self.run_bench()
+        text = self.read_text(os.path.join(self.root, "report.md"))
+        self.assertIn("Top-1 genus, pack / cloud", text)
+        self.assertIn("$ per extra right, paid", text)
 
     def test_a_changed_photo_is_never_sent(self):
         with open(bench_photos.photo_path(os.path.join(self.work, "photos"), self.rows[0]), "ab") as f:
