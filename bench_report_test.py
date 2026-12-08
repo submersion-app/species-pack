@@ -144,7 +144,12 @@ class ReportTests(unittest.TestCase):
         self.assertIn("claude:claude-opus-5-5:effort=medium", self.text)
 
     def test_the_report_shows_the_pack_and_the_achieved_matched_figures(self):
-        for heading in ("Pack coverage", "Pack precision", "At pack coverage: cloud coverage, precision", "At pack precision: cloud coverage, precision"):
+        for heading in (
+            "On-device coverage",
+            "On-device precision",
+            "At on-device coverage: cloud coverage, precision",
+            "At on-device precision: cloud coverage, precision",
+        ):
             self.assertIn(heading, self.text)
 
     def test_the_report_shows_the_whole_second_opinion(self):
@@ -152,7 +157,10 @@ class ReportTests(unittest.TestCase):
             self.assertIn(heading, self.text)
 
     def test_breakdowns_show_more_than_top1(self):
-        self.assertIn("| Group | Photos | Top-1 pack | Top-1 cloud | Pack coverage, precision | Second opinion coverage, precision | Extra right |", self.text)
+        self.assertIn(
+            "| Group | Photos | Top-1 on-device | Top-1 cloud | On-device coverage, precision | Second opinion coverage, precision | Extra right |",
+            self.text,
+        )
 
     def test_a_pipe_or_line_break_in_an_answer_stays_in_its_cell(self):
         entry = {
@@ -168,6 +176,15 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("\n", row)
         self.assertEqual(row.count(" | "), 5)
         self.assertIn("Chromis \\| viridis or atripectoralis", row)
+
+    def test_the_report_names_the_on_device_model_it_compares_against(self):
+        self.assertIn("On-device model: species pack 2026.11.20.0513, setup both centreCrop", self.text)
+        for old in ("Top-1 pack", "Pack coverage", "pack / cloud", "Pack said", "pack wrong"):
+            self.assertNotIn(old, self.text)
+
+    def test_the_history_page_says_on_device(self):
+        page = r.render_history([r.history_record(meta(), m.compare_both(PHOTOS, PRICE))])
+        self.assertIn("| Date | Model | On-device pack | Answered | Top-1 on-device | Top-1 cloud |", page)
 
     def test_rendered_text_has_no_dashes(self):
         page = r.render_history([r.history_record(meta(), m.compare_both(PHOTOS, PRICE))])
