@@ -12,6 +12,10 @@ import os
 
 PHOTO_HASHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "photo_hashes.csv")
 TRIAL_SEED = "bench-2026-12"
+# The largest photo a model is sent: the Claude API takes images of at most
+# 5 MB, and a photo is sent base64-encoded, a third larger. One test photo
+# is a 10 MB animated GIF every model refused.
+MAX_IMAGE_BYTES = 3_750_000
 
 _MAGIC = (
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -95,7 +99,8 @@ def check_photos(rows, photo_dir, hashes):
     read, and the problems of the rest by photo key: `missing`, `changed`,
     `unrecorded` (never fingerprinted, so a change could not be seen),
     `unreadable` (the file cannot be opened), `unsupported` (not a JPEG,
-    PNG, GIF or WebP) or `corrupt` (cut off before its end)."""
+    PNG, GIF or WebP), `corrupt` (cut off before its end) or `too large`
+    (over MAX_IMAGE_BYTES, more than a model takes)."""
     usable, problems = [], {}
     for r in rows:
         key, p = photo_key(r), photo_path(photo_dir, r)
@@ -120,6 +125,9 @@ def check_photos(rows, photo_dir, hashes):
             continue
         if not complete(data, kind):
             problems[key] = "corrupt"
+            continue
+        if len(data) > MAX_IMAGE_BYTES:
+            problems[key] = "too large"
             continue
         usable.append(r)
     return usable, problems

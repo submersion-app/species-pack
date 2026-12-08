@@ -106,6 +106,15 @@ class HashTests(unittest.TestCase):
         self.assertEqual(problems, {"inaturalist_2": "unreadable"})
         self.assertEqual(len(usable), 2)
 
+    def test_a_photo_too_large_for_a_model_is_left_out(self):
+        big = b"GIF89a" + b"\x00" * (bench_photos.MAX_IMAGE_BYTES + 1) + b";"
+        with open(os.path.join(self.photos, "inaturalist_2.jpg"), "wb") as f:
+            f.write(big)
+        bench_photos.write_hashes(self.rows, self.photos, self.path)
+        usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))
+        self.assertEqual(problems, {"inaturalist_2": "too large"})
+        self.assertEqual(len(usable), 2)
+
     def test_an_unchanged_photo_is_usable(self):
         bench_photos.write_hashes(self.rows, self.photos, self.path)
         usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))
