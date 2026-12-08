@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""The cloud model benchmark: asks cloud vision models to name the species
+in the held-out underwater test photos, compares them with the pack on the
+same photos, and reports accuracy beside cost
+(submersion docs/design/specs/2026-12-07-marine-life-cloud-model-benchmark-design.md).
+
+    python -I benchmark.py fingerprint
+    python -I benchmark.py run --pack PACK --models claude:claude-haiku-5-5,claude:claude-opus-5-5 [--limit 60]
+    python -I benchmark.py report --pack PACK --models claude:claude-opus-5-5
+
+Before the first run: fetch the photos (fetch_testset.py photos-from-csv),
+score the pack (score.py --pack PACK), then fingerprint the photos. A run
+prints its estimated cost and asks before any paid call. Full runs use
+batches (half price, within a day) and add to the committed history;
+`--limit` trials ask directly and do not. Answers are stored, so a rerun
+pays only for what is new. Developer-run only.
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import json
+import os
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import app_repo  # noqa: E402
+import bench_answers  # noqa: E402
+import bench_grading  # noqa: E402
+import bench_measures  # noqa: E402
+import bench_photos  # noqa: E402
+import bench_providers  # noqa: E402
+import bench_report  # noqa: E402
+import testset  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CSV = os.path.join(HERE, "testdata", "accuracy_set.csv")
+PRICES = os.path.join(HERE, "benchmarks", "prices.json")
+DEFAULT_WORK = os.path.join(app_repo.BUILD, "species_accuracy_work")
+ESTIMATE_IN, ESTIMATE_OUT = 1600, 800
+POLL_SECONDS = 60
+WORKERS = 4
+PACK_FIELDS = ("named", "confident", "top1_right", "top_gbif_key", "in_pack", "side")
+
+
+def _read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def pack_side(pack, work):
+    """The pack's version, the setup it ships, and that setup's per-photo
+    entries from score.py's last run on this pack."""
+    manifest = _read_json(os.path.join(pack, "manifest.json"))
+    results = _read_json(os.path.join(work, "results.json"))
+    version = manifest["packVersion"]
+    if results.get("pack") != version:
+        raise SystemExit(f"score.py's results are for pack {results.get('pack')}, not {version}: run score.py --pack on this pack first")
+    ids = manifest["detectorIds"]
+    setup = f"{'both' if len(ids) == 2 else ids[0]} {manifest['cropFit']}"
+    per_photo = _read_json(os.path.join(work, "per_photo.json"))
+    if setup not in per_photo:
+        raise SystemExit(f"score.py did not score {setup}, the setup this pack ships; it scored {', '.join(sorted(per_photo))}")
+    entries = per_photo[setup]
+    if any(not all(f in e for f in PACK_FIELDS) for e in entries.values()):
+        raise SystemExit("per_photo.json lacks the pack's per-photo answers: rerun score.py with this version of it")
+    return version, setup, entries
+
+
+def _estimate(stored, n, price, batch):
+    if stored:
+        tin = sum(r["tokens_in"] for r in stored.values()) / len(stored)
+        tout = sum(r["tokens_out"] for r in stored.values()) / len(stored)
+    else:
+        tin, tout = ESTIMATE_IN, ESTIMATE_OUT
+    return n * bench_measures.cost(tin, tout, price, batch)
+
+
+def _store(path, key, sha, result, batch, slug, errors, out):
+    if isinstance(result, bench_providers.Answer):
+        bench_answers.append_answer(path, key, sha, result, batch=batch)
+    else:
+        errors.append(key)
+        out(f"{slug}: {key} failed, will be asked again next run: {result}")
+
+
+def _collect(provider, config, path, pending_file, batch_ids, items, sleep, slug, errors, out):
+    while True:
+        states = [provider.batch_state(b) for b in batch_ids]
+        if all(s == "ended" for s in states):
+            break
+        out(f"{slug}: waiting for {sum(s != 'ended' for s in states)} of {len(batch_ids)} batches")
+        sleep(POLL_SECONDS)
+    answers = {}
+    for b in batch_ids:
+        answers.update(provider.batch_answers(b))
+    for cid, (key, sha) in items.items():
+        _store(path, key, sha, answers.get(cid, RuntimeError("no result in the batch")), True, slug, errors, out)
+    bench_answers.clear_pending(pending_file)
+
+
+def _ask_direct(provider, config, todo, path, photo_dir, slug, errors, out):
+    lock = threading.Lock()
+
+    def one(item):
+        row, sha = item
+        key = bench_photos.photo_key(row)
+        with open(bench_photos.photo_path(photo_dir, row), "rb") as f:
+            image = f.read()
+        try:
+            result = provider.ask(config, row, image)
+        except Exception as e:  # noqa: BLE001 - reported, and asked again next run
+            result = e
+        with lock:
+            _store(path, key, sha, result, False, slug, errors, out)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        list(pool.map(one, todo))
+
+
+def _cloud(record, row, grader):
+    if record is None:
+        return None
+    species_ok, genus_ok = grader.grade(row["gbif_key"], record["name"]) if record["status"] == "ok" else (False, False)
+    return {
+        "said": record["name"],
+        "confidence": record["confidence"],
+        "species_ok": species_ok,
+        "genus_ok": genus_ok,
+        "status": record["status"],
+        "tokens_in": record["tokens_in"],
+        "tokens_out": record["tokens_out"],
+        "batch": record["batch"],
+    }
+
+
+def run(
+    pack,
+    configs,
+    work=DEFAULT_WORK,
+    *,
+    limit=None,
+    direct=False,
+    max_usd=None,
+    yes=False,
+    offline=False,
+    csv_path=CSV,
+    hashes_path=bench_photos.PHOTO_HASHES,
+    prices_path=PRICES,
+    root=bench_answers.ROOT,
+    gbif_cache=bench_grading.CACHE,
+    history=bench_report.HISTORY,
+    page=bench_report.HISTORY_PAGE,
+    fetch=None,
+    ask=input,
+    sleep=time.sleep,
+    out=print,
+    today=None,
+):
+    today = today or datetime.date.today().isoformat()
+    version, setup, entries = pack_side(pack, work)
+    configs = [bench_providers.parse_config(c) if isinstance(c, str) else c for c in configs]
+    prices = _read_json(prices_path)["models"]
+    for c in configs:
+        if c.model not in prices:
+            raise SystemExit(f"no price for {c.model} in {prices_path}")
+    if not os.path.exists(hashes_path):
+        raise SystemExit(f"no photo fingerprints at {hashes_path}: run benchmark.py fingerprint first")
+
+    rows = bench_photos.compared_rows(testset.read_rows(csv_path), entries)
+    if limit:
+        rows = bench_photos.trial_subset(rows, limit)
+    photo_dir = os.path.join(work, "photos")
+    hashes = bench_photos.read_hashes(hashes_path)
+    rows, problems = bench_photos.check_photos(rows, photo_dir, hashes)
+    for key, problem in sorted(problems.items()):
+        out(f"left out {key}: {problem}")
+    batch = not (direct or limit)
+
+    providers = {c.slug: bench_providers.provider_for(c) for c in configs}
+    errors = {c.slug: [] for c in configs}
+    if not offline:
+        todos = {}
+        for c in configs:
+            path = bench_answers.answers_path(c, root=root)
+            pending_file = bench_answers.pending_path(c, root=root)
+            pending = bench_answers.load_pending(pending_file)
+            if pending["batches"]:
+                out(f"{c.slug}: collecting {len(pending['batches'])} batches from an earlier run")
+                _collect(providers[c.slug], c, path, pending_file, pending["batches"], pending["items"], sleep, c.slug, errors[c.slug], out)
+            stored = bench_answers.load_answers(path)
+            todos[c.slug] = [(r, hashes[bench_photos.photo_key(r)][0]) for r in rows if (bench_photos.photo_key(r), hashes[bench_photos.photo_key(r)][0]) not in stored]
+
+        total = 0.0
+        for c in configs:
+            stored = bench_answers.load_answers(bench_answers.answers_path(c, root=root))
+            estimate = _estimate(stored, len(todos[c.slug]), prices[c.model], batch)
+            total += estimate
+            out(f"{c.slug}: {len(todos[c.slug])} photos to ask, about ${estimate:.2f}")
+        out(f"total about ${total:.2f} ({'batches, half price' if batch else 'direct'})")
+        if any(todos.values()):
+            if max_usd is not None and total > max_usd:
+                raise SystemExit(f"the estimate ${total:.2f} is over --max-usd {max_usd}")
+            if not yes and ask("Go? [y/N] ").strip().lower() != "y":
+                raise SystemExit("stopped before any paid call")
+            for c in configs:
+                todo = todos[c.slug]
+                if not todo:
+                    continue
+                path = bench_answers.answers_path(c, root=root)
+                if batch:
+                    items = []
+                    for row, sha in todo:
+                        with open(bench_photos.photo_path(photo_dir, row), "rb") as f:
+                            items.append((bench_photos.photo_key(row), row, f.read()))
+                    ids = providers[c.slug].submit_batches(c, items)
+                    pending = {"batches": ids, "items": {bench_photos.photo_key(r): [bench_photos.photo_key(r), sha] for r, sha in todo}}
+                    pending_file = bench_answers.pending_path(c, root=root)
+                    bench_answers.save_pending(pending_file, pending)
+                    out(f"{c.slug}: submitted {len(ids)} batches; an interrupted run collects them next time")
+                    _collect(providers[c.slug], c, path, pending_file, ids, pending["items"], sleep, c.slug, errors[c.slug], out)
+                else:
+                    _ask_direct(providers[c.slug], c, todo, path, photo_dir, c.slug, errors[c.slug], out)
+
+    grader = bench_grading.Grader(gbif_cache, fetch=fetch or bench_grading.default_fetch)
+    results, by_config = [], {}
+    try:
+        for c in configs:
+            stored = bench_answers.load_answers(bench_answers.answers_path(c, root=root))
+            photos = []
+            for r in rows:
+                key = bench_photos.photo_key(r)
+                e = entries[r["id"]]
+                photos.append(
+                    bench_measures.Photo(
+                        id=r["id"],
+                        key=key,
+                        group=r["group"],
+                        region=r["region"],
+                        created=r["created"],
+                        page_url=r["page_url"],
+                        label=r["label_name"],
+                        in_pack=e["in_pack"],
+                        side=e["side"],
+                        pack=e,
+                        cloud=_cloud(stored.get((key, hashes[key][0])), r, grader),
+                    )
+                )
+            by_config[c.slug] = photos
+            price = prices[c.model]
+            results.append(
+                {
+                    "config": c.slug,
+                    "figures": bench_measures.compare_both(photos, price),
+                    "breakdowns": {
+                        "group": bench_measures.breakdown(photos, lambda p: p.group, price),
+                        "region": bench_measures.breakdown(photos, lambda p: p.region, price),
+                        "box size": bench_measures.breakdown(photos, bench_measures.size_key, price),
+                    },
+                    "leakage": bench_measures.leakage(photos, price.get("training_cutoff"), price),
+                    "lists": bench_measures.lists(photos),
+                }
+            )
+    finally:
+        grader.save()
+
+    meta = {
+        "date": today,
+        "pack_version": version,
+        "pack_setup": setup,
+        "testset": bench_report.testset_fingerprint(csv_path),
+        "photos_left_out": len(problems),
+        "prompt_version": bench_providers.PROMPT_VERSION,
+        "grading_version": bench_grading.GRADING_VERSION,
+        "batch": batch,
+        "limit": limit,
+    }
+    os.makedirs(root, exist_ok=True)
+    report_path = os.path.join(root, "report.md")
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(bench_report.render_report(meta, results, bench_measures.everyone_wrong(by_config)))
+    out(f"wrote {report_path}")
+    for c in configs:
+        if errors[c.slug]:
+            out(f"{c.slug}: {len(errors[c.slug])} photos failed and were left unanswered")
+
+    if not limit and not offline:
+        for c, res in zip(configs, results):
+            record_meta = {k: v for k, v in meta.items() if k != "limit"}
+            record_meta.update({"config": c.slug, "prices": prices[c.model]})
+            bench_report.append_history(bench_report.history_record(record_meta, res["figures"]), history)
+        with open(page, "w", encoding="utf-8") as f:
+            f.write(bench_report.render_history(bench_report.read_history(history)))
+        out(f"added {len(configs)} records to {history}")
+    return 0
+
+
+def fingerprint(work=DEFAULT_WORK, *, csv_path=CSV, hashes_path=bench_photos.PHOTO_HASHES, force=False, out=print):
+    if os.path.exists(hashes_path) and not force:
+        raise SystemExit(f"{hashes_path} exists; pass --force to fingerprint the photos again")
+    n = bench_photos.write_hashes(testset.read_rows(csv_path), os.path.join(work, "photos"), hashes_path)
+    out(f"fingerprinted {n} photos into {hashes_path}")
+    return n
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("fingerprint", help="record every test photo's fingerprint")
+    p.add_argument("--work", default=DEFAULT_WORK)
+    p.add_argument("--force", action="store_true")
+    for name, text in (("run", "ask the models, then report"), ("report", "report from stored answers only")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--pack", required=True)
+        p.add_argument("--models", required=True, help="comma-separated provider:model[:key=value]")
+        p.add_argument("--work", default=DEFAULT_WORK)
+        p.add_argument("--limit", type=int)
+        if name == "run":
+            p.add_argument("--direct", action="store_true", help="ask directly instead of by batches")
+            p.add_argument("--max-usd", type=float)
+            p.add_argument("--yes", action="store_true", help="skip the cost confirmation")
+    args = parser.parse_args(argv)
+    if args.command == "fingerprint":
+        fingerprint(args.work, force=args.force)
+        return 0
+    return run(
+        os.path.abspath(args.pack),
+        args.models.split(","),
+        os.path.abspath(args.work),
+        limit=args.limit,
+        direct=getattr(args, "direct", False),
+        max_usd=getattr(args, "max_usd", None),
+        yes=getattr(args, "yes", False),
+        offline=args.command == "report",
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

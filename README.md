@@ -52,6 +52,38 @@ for test in *_test.py; do SUBMERSION_APP=../submersion python3.14 -I "$test"; do
 The developer guide is in the app repository, at
 `docs/developer/species-identification.md`.
 
+## Cloud model benchmark
+
+`benchmark.py` asks cloud vision models to name the species in the
+held-out underwater test photos and compares them with the pack on the
+same photos, with what each model costs. Each full run adds a record to
+`benchmarks/history.jsonl`, shown in `benchmarks/README.md`. The design is
+in the app repository, at
+`docs/design/specs/2026-12-07-marine-life-cloud-model-benchmark-design.md`.
+
+It needs the photos (`fetch_testset.py photos-from-csv`), the pack scored
+with `score.py --pack PACK`, and the photos fingerprinted once:
+
+```bash
+python3.14 -I benchmark.py fingerprint
+```
+
+A model is `provider:model[:key=value]`, for example
+`claude:claude-opus-5-5:effort=medium`. Claude needs `pip install
+anthropic` and `ant auth login` or `ANTHROPIC_API_KEY`. A trial on a few
+photos asks directly and leaves the history alone; a full run uses batches
+at half price. Both print the estimated cost and ask before any paid call:
+
+```bash
+python3.14 -I benchmark.py run --pack PACK --models claude:claude-haiku-5-5,claude:claude-opus-5-5 --limit 60
+python3.14 -I benchmark.py run --pack PACK --models claude:claude-haiku-5-5,claude:claude-opus-5-5
+```
+
+Answers are stored under `build/benchmark/`, so a rerun pays only for what
+is new, and `benchmark.py report` redraws the report from them. Prices,
+and each model's training cutoff when known, are in
+`benchmarks/prices.json`.
+
 ## Licence
 
 The code is under the GNU General Public License v3.0, as the app is. See
