@@ -444,6 +444,28 @@ def _crop_record(row, detection, namer, junk_cell=None):
         "rank_without": rank(no_loc),
         "in_pack": label is not None,
         "side": side,
+        "top_index": with_loc.ranked[0][0] if with_loc.ranked else None,
+    }
+
+
+def pack_photo_fields(row, crop, surer, min_side, namer):
+    """What the pack said about one test photo, for comparing another namer
+    with it (the cloud model benchmark): named at the bars the app names
+    at, named confidently, whether the top candidate is the label (bars
+    aside), that candidate's GBIF key, whether the pack carries the label
+    at all, and the largest box's shorter side. `crop` is None when no box
+    was found; the label can still be one the pack carries."""
+    in_pack = bool(row["gbif_key"]) and int(row["gbif_key"]) in namer.index
+    if crop is None:
+        return {"named": False, "confident": False, "top1_right": False, "top_gbif_key": None, "in_pack": in_pack, "side": None}
+    top = crop.get("top_index")
+    return {
+        "named": bar_search.named([crop["with"]], surer, min_side=min_side)[0],
+        "confident": bar_search.named([crop["with"]], surer, min_side=min_side, confident=True)[0],
+        "top1_right": crop["with"].correct,
+        "top_gbif_key": namer.candidates[top]["gbifKey"] if top is not None else None,
+        "in_pack": in_pack,
+        "side": crop["side"],
     }
 
 
@@ -701,6 +723,7 @@ def evaluate(
                 "sample": r["sample"],
                 "held_out": _key(r) not in tune,
                 "gbif_key": r["gbif_key"],
+                **pack_photo_fields(r, c, surer, min_side, namer),
             }
         return out
 
