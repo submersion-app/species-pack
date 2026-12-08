@@ -42,6 +42,20 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench_providers.provider_for(bench_providers.parse_config("nobody:model-x"))
 
+    def test_spaces_around_a_config_are_ignored(self):
+        self.assertEqual(bench_providers.parse_config(" claude:claude-opus-5-5 "), OPUS)
+
+    def test_a_config_without_a_model_is_refused(self):
+        for text in ("", "claude", "claude:"):
+            with self.assertRaises(ValueError):
+                bench_providers.parse_config(text)
+
+    def test_a_setting_the_provider_never_sends_is_refused(self):
+        # It would change the slug but not the request.
+        for text in ("claude:claude-opus-5-5:efort=high", "claude:claude-opus-5-5:high"):
+            with self.assertRaises(ValueError):
+                bench_providers.parse_config(text)
+
 
 class PromptTests(unittest.TestCase):
     def test_the_prompt_rounds_the_place_and_never_names_the_label(self):
@@ -145,6 +159,20 @@ class BatchTests(unittest.TestCase):
         self.assertIsInstance(out["b"], Exception)
         self.assertIsInstance(out["c"], Exception)
         self.assertEqual(provider.batch_state("batch_1"), "ended")
+
+    def test_an_errored_result_names_the_kind_of_error_inside_its_envelope(self):
+        envelope = NS(type="error", error=NS(type="invalid_request_error", message="bad image"))
+        results = [NS(custom_id="a", result=NS(type="errored", error=envelope))]
+        provider = bench_providers.ClaudeProvider(client=NS(messages=NS(batches=NS(results=lambda batch_id: iter(results)))))
+        self.assertEqual(str(provider.batch_answers("batch_1")["a"]), "errored: invalid_request_error")
+
+    def test_an_answer_that_cannot_be_read_is_kept_as_an_error_not_raised(self):
+        odd = message(text='["not", "an", "object"]')
+        results = [NS(custom_id="a", result=NS(type="succeeded", message=odd)), NS(custom_id="b", result=NS(type="succeeded", message=message()))]
+        provider = bench_providers.ClaudeProvider(client=NS(messages=NS(batches=NS(results=lambda batch_id: iter(results)))))
+        out = provider.batch_answers("batch_1")
+        self.assertIsInstance(out["a"], Exception)
+        self.assertEqual(out["b"].status, "ok")
 
 
 if __name__ == "__main__":

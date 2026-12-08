@@ -34,6 +34,7 @@ import bench_measures  # noqa: E402
 import bench_photos  # noqa: E402
 import bench_providers  # noqa: E402
 import bench_report  # noqa: E402
+import gate  # noqa: E402
 import testset  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,8 +60,11 @@ def pack_side(pack, work):
     version = manifest["packVersion"]
     if results.get("pack") != version:
         raise SystemExit(f"score.py's results are for pack {results.get('pack')}, not {version}: run score.py --pack on this pack first")
-    ids = manifest["detectorIds"]
-    setup = f"{'both' if len(ids) == 2 else ids[0]} {manifest['cropFit']}"
+    # As gate.py reads a pack: its version alone does not tell a stale run
+    # from this one, and a pack manifest names its detectors and crop fit
+    # in `detectors` (or a format 1 `detector`) and `classifier`.
+    gate.confirm_scored(results, manifest, "pack")
+    setup = gate.pack_set_key(manifest)
     per_photo = _read_json(os.path.join(work, "per_photo.json"))
     if setup not in per_photo:
         raise SystemExit(f"score.py did not score {setup}, the setup this pack ships; it scored {', '.join(sorted(per_photo))}")
@@ -83,8 +87,8 @@ def _store(path, key, sha, result, batch, slug, errors, out):
     if isinstance(result, bench_providers.Answer):
         bench_answers.append_answer(path, key, sha, result, batch=batch)
     else:
-        errors.append(key)
-        out(f"{slug}: {key} failed, will be asked again next run: {result}")
+        errors.append((key, sha))
+        out(f"{slug}: {key} failed, will be asked again: {result}")
 
 
 def _collect(provider, config, path, pending_file, batch_ids, items, sleep, slug, errors, out):
@@ -112,7 +116,8 @@ def _ask_direct(provider, config, todo, path, photo_dir, slug, errors, out):
             image = f.read()
         try:
             result = provider.ask(config, row, image)
-        except Exception as e:  # noqa: BLE001 - reported, and asked again next run
+        # Reported, and asked again next run.
+        except Exception as e:  # noqa: BLE001
             result = e
         with lock:
             _store(path, key, sha, result, False, slug, errors, out)
@@ -161,8 +166,13 @@ def run(
     today=None,
 ):
     today = today or datetime.date.today().isoformat()
+    if limit is not None and limit < 1:
+        # `--limit 0` would otherwise read as no limit: a full, paid run.
+        raise SystemExit(f"--limit must be at least 1, not {limit}")
     version, setup, entries = pack_side(pack, work)
     configs = [bench_providers.parse_config(c) if isinstance(c, str) else c for c in configs]
+    # A model named twice would be asked, and paid for, twice.
+    configs = list({c.slug: c for c in configs}.values())
     prices = _read_json(prices_path)["models"]
     for c in configs:
         if c.model not in prices:
@@ -238,6 +248,9 @@ def run(
     try:
         for c in configs:
             stored = bench_answers.load_answers(bench_answers.answers_path(c, root=root))
+            # A photo missing from a pending batch is asked again in this
+            # same run; only one still without an answer was left unanswered.
+            errors[c.slug] = [e for e in errors[c.slug] if e not in stored]
             photos = []
             for r in rows:
                 key = bench_photos.photo_key(r)
@@ -297,7 +310,12 @@ def run(
             out(f"{c.slug}: {len(errors[c.slug])} photos failed and were left unanswered")
 
     status = 0
-    if not limit and not offline:
+    if not limit and not offline and not rows:
+        # Every photo was left out: a record would compare nothing, yet read
+        # as a complete run.
+        out("no photo was compared, so this run was not added to the history")
+        status = 1
+    elif not limit and not offline:
         added = 0
         for c, res in zip(configs, results):
             unanswered = res["figures"]["all"]["photos"] - res["figures"]["all"]["answered"]
@@ -348,7 +366,7 @@ def main(argv=None):
         return 0
     return run(
         os.path.abspath(args.pack),
-        args.models.split(","),
+        [m for m in args.models.split(",") if m.strip()],
         os.path.abspath(args.work),
         limit=args.limit,
         direct=getattr(args, "direct", False),

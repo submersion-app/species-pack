@@ -24,6 +24,9 @@ MAX_TOKENS = 16000
 # The Message Batches API takes at most 256 MB per batch; stay well under.
 MAX_BATCH_BYTES = 200_000_000
 DEFAULT_SETTINGS = {"claude": {"effort": "medium"}}
+# The settings each provider sends. Any other key would change the slug but
+# not the request, so two "different" configurations would ask the same.
+KNOWN_SETTINGS = {"claude": {"effort"}}
 
 SYSTEM = (
     "You identify marine life in underwater photos for a dive log app. "
@@ -66,10 +69,18 @@ class ModelConfig:
 def parse_config(text):
     """`provider:model[:key=value...]`, with the provider's default
     settings filled in."""
-    provider, model, *rest = text.split(":")
+    parts = text.strip().split(":")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        raise ValueError(f"a model is provider:model[:key=value], not {text!r}")
+    provider, model, *rest = parts
     settings = dict(DEFAULT_SETTINGS.get(provider, {}))
+    known = KNOWN_SETTINGS.get(provider)
     for part in rest:
-        key, _, value = part.partition("=")
+        key, sep, value = part.partition("=")
+        if not sep or not key:
+            raise ValueError(f"a setting is key=value, not {part!r} in {text!r}")
+        if known is not None and key not in known:
+            raise ValueError(f"{provider} has no setting {key!r}; known: {', '.join(sorted(known))}")
         settings[key] = value
     return ModelConfig(provider, model, tuple(sorted(settings.items())))
 
@@ -184,13 +195,19 @@ class ClaudeProvider:
         for result in self._client().messages.batches.results(batch_id):
             kind = result.result.type
             if kind == "succeeded":
+                # Any answer that cannot be read is asked again, as a direct
+                # one is: an exception here would leave the whole batch
+                # uncollectable on every rerun.
                 try:
                     out[result.custom_id] = self.answer_from_message(result.result.message)
-                except (ValueError, KeyError) as e:
+                except Exception as e:  # noqa: BLE001
                     out[result.custom_id] = e
             else:
+                # The error envelope's own type is always "error"; the kind
+                # (invalid_request_error, api_error, ...) is inside it.
                 error = getattr(result.result, "error", None)
-                out[result.custom_id] = RuntimeError(f"{kind}: {getattr(error, 'type', '')}".rstrip(": "))
+                detail = getattr(getattr(error, "error", None), "type", None) or getattr(error, "type", "")
+                out[result.custom_id] = RuntimeError(f"{kind}: {detail}".rstrip(": "))
         return out
 
 

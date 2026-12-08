@@ -154,6 +154,21 @@ class ReportTests(unittest.TestCase):
     def test_breakdowns_show_more_than_top1(self):
         self.assertIn("| Group | Photos | Top-1 pack | Top-1 cloud | Pack coverage, precision | Second opinion coverage, precision | Extra right |", self.text)
 
+    def test_a_pipe_or_line_break_in_an_answer_stays_in_its_cell(self):
+        entry = {
+            "key": "inaturalist_1",
+            "page_url": "https://www.inaturalist.org/observations/1",
+            "label": "Chromis viridis",
+            "group": "fish",
+            "pack_said": 7,
+            "cloud_said": "Chromis | viridis\nor atripectoralis",
+            "confidence": 0.5,
+        }
+        row = r._photo_list([entry])[2]
+        self.assertNotIn("\n", row)
+        self.assertEqual(row.count(" | "), 5)
+        self.assertIn("Chromis \\| viridis or atripectoralis", row)
+
     def test_rendered_text_has_no_dashes(self):
         page = r.render_history([r.history_record(meta(), m.compare_both(PHOTOS, PRICE))])
         for text in (self.text, page):

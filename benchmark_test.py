@@ -18,8 +18,10 @@ _spec.loader.exec_module(benchmark)
 import bench_answers  # noqa: E402
 import bench_photos  # noqa: E402
 import bench_providers  # noqa: E402
+import manifest as pack_manifest  # noqa: E402
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+PACK_FILES = [{"name": "classifier", "sha256": "abc"}]
 COLUMNS = ["source", "id", "group", "underwater", "sample", "region", "lat", "lon", "created", "page_url", "label_name", "gbif_key"]
 CONFIG = "fake:fake-model"
 
@@ -82,8 +84,19 @@ class BenchmarkTests(unittest.TestCase):
         self.work = os.path.join(d, "work")
         os.makedirs(self.pack)
         os.makedirs(os.path.join(self.work, "photos"))
-        self.write(os.path.join(self.pack, "manifest.json"), {"packVersion": "P1", "detectorIds": ["cfd", "mega"], "cropFit": "centreCrop"})
-        self.write(os.path.join(self.work, "results.json"), {"pack": "P1"})
+        # A manifest as build_pack.py writes one, so the pack is read as a
+        # real pack is.
+        manifest = pack_manifest.build_manifest(
+            pack_version="P1",
+            detector_set="both",
+            classifier_id="bioclip-2-vitl14-2957b32",
+            embedding_size=768,
+            files=PACK_FILES,
+            credits=[],
+            naming={"provisional": True},
+        )
+        self.write(os.path.join(self.pack, "manifest.json"), manifest)
+        self.write(os.path.join(self.work, "results.json"), {"pack": "P1", "files": {"classifier": "abc"}})
         self.rows = [
             {
                 "source": "inaturalist",
@@ -173,6 +186,12 @@ class BenchmarkTests(unittest.TestCase):
             self.run_bench()
         self.assertIn("P0", str(e.exception))
 
+    def test_scores_of_other_files_under_the_same_version_are_refused(self):
+        self.write(os.path.join(self.work, "results.json"), {"pack": "P1", "files": {"classifier": "other"}})
+        with self.assertRaises(SystemExit) as e:
+            self.run_bench()
+        self.assertIn("files", str(e.exception))
+
     def test_a_missing_setup_is_refused(self):
         self.write(os.path.join(self.work, "per_photo.json"), {"cfd padSquare": {}})
         with self.assertRaises(SystemExit) as e:
@@ -246,6 +265,32 @@ class BenchmarkTests(unittest.TestCase):
         FakeProvider.calls = []
         self.assertEqual(self.run_bench(direct=True), 0)
         self.assertEqual(FakeProvider.calls, ["2"])
+        with open(self.history) as f:
+            self.assertEqual(len(f.readlines()), 1)
+
+    def test_photos_asked_again_in_the_same_run_are_not_reported_unanswered(self):
+        FakeProvider.fail_second_batch = True
+        with self.assertRaises(ConnectionError):
+            self.run_bench()
+        self.out.clear()
+        self.assertEqual(self.run_bench(), 0)
+        self.assertFalse(any("left unanswered" in line for line in self.out))
+
+    def test_a_run_that_compared_no_photo_stays_out_of_the_history(self):
+        with open(self.hashes, "w", encoding="utf-8") as f:
+            f.write("key,sha256,bytes\n")
+        self.assertEqual(self.run_bench(), 1)
+        self.assertFalse(os.path.exists(self.history))
+        self.assertTrue(any("no photo was compared" in line for line in self.out))
+
+    def test_a_zero_limit_is_refused_not_read_as_a_full_run(self):
+        with self.assertRaises(SystemExit):
+            self.run_bench(limit=0)
+        self.assertEqual((FakeProvider.calls, FakeProvider.submitted), ([], []))
+
+    def test_a_model_named_twice_is_asked_once(self):
+        self.assertEqual(self.run_bench(configs=[CONFIG, " " + CONFIG], direct=True), 0)
+        self.assertEqual(len(FakeProvider.calls), 6)
         with open(self.history) as f:
             self.assertEqual(len(f.readlines()), 1)
 

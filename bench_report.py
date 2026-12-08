@@ -138,13 +138,22 @@ def _summary_tables(results, which):
     return ["### Accuracy", "", *accuracy, "", "### Second opinion and cost", "", *second, ""]
 
 
+def _cell(value):
+    """`value` as one Markdown table cell: a model's answer can hold a pipe
+    or a line break, which would split the row."""
+    return " ".join(str(value).split()).replace("|", "\\|")
+
+
 def _photo_list(entries):
     if not entries:
         return ["None.", ""]
     lines = ["| Photo | Label | Group | Pack said (GBIF key) | Cloud said | Confidence |", "| --- | --- | --- | --- | --- | --- |"]
     for e in entries:
         conf = "n/a" if e["confidence"] is None else f"{e['confidence']:.2f}"
-        lines.append(f"| [{e['key']}]({e['page_url']}) | {e['label']} | {e['group']} | {e['pack_said']} | {e['cloud_said']} | {conf} |")
+        lines.append(
+            f"| [{e['key']}]({e['page_url']}) | {_cell(e['label'])} | {_cell(e['group'])} | {e['pack_said']} | "
+            f"{_cell(e['cloud_said'])} | {conf} |"
+        )
     return lines + [""]
 
 
@@ -157,7 +166,8 @@ def render_report(meta, results, everyone_wrong):
         f"# Cloud model benchmark, {meta['date']}",
         "",
         f"Pack {meta['pack_version']} ({meta['pack_setup']}). Test set {meta['testset'][:12]}, prompt {meta['prompt_version']}, "
-        f"grading {meta['grading_version']}. {meta['photos_left_out']} photos left out (missing or changed).{trial}",
+        f"grading {meta['grading_version']}. {meta['photos_left_out']} photos left out (missing, changed, never "
+        f"fingerprinted or not an image a model reads).{trial}",
         "",
         "Rates carry 95% intervals. p is the paired test between the pack and the cloud model on the same photos. "
         "The second opinion keeps the pack's confident names and uses the cloud model's answer for the rest only "
