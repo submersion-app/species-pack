@@ -42,6 +42,22 @@ def media_type(data):
     raise ValueError("not a JPEG, PNG, GIF or WebP image")
 
 
+def complete(data, kind):
+    """Whether an image of media type `kind` reaches its proper end, so a
+    photo cut off while downloading is left out rather than sent and
+    refused on every run: a JPEG's end-of-image marker, a PNG's IEND
+    chunk, a GIF's trailer, a WebP's full RIFF length."""
+    if kind == "image/jpeg":
+        return len(data) > 4 and b"\xff\xd9" in data[-1024:]
+    if kind == "image/png":
+        return b"IEND\xaeB`\x82" in data[-64:]
+    if kind == "image/gif":
+        return data.rstrip(b"\x00").endswith(b";")
+    if kind == "image/webp":
+        return len(data) >= 12 and int.from_bytes(data[4:8], "little") + 8 <= len(data)
+    return False
+
+
 def _read(path):
     with open(path, "rb") as f:
         return f.read()
@@ -77,8 +93,9 @@ def read_hashes(path):
 def check_photos(rows, photo_dir, hashes):
     """The rows whose photo is there, unchanged and an image a model can
     read, and the problems of the rest by photo key: `missing`, `changed`,
-    `unrecorded` (never fingerprinted, so a change could not be seen) or
-    `unsupported` (not a JPEG, PNG, GIF or WebP)."""
+    `unrecorded` (never fingerprinted, so a change could not be seen),
+    `unreadable` (the file cannot be opened), `unsupported` (not a JPEG,
+    PNG, GIF or WebP) or `corrupt` (cut off before its end)."""
     usable, problems = [], {}
     for r in rows:
         key, p = photo_key(r), photo_path(photo_dir, r)
@@ -88,14 +105,21 @@ def check_photos(rows, photo_dir, hashes):
         if key not in hashes:
             problems[key] = "unrecorded"
             continue
-        data = _read(p)
+        try:
+            data = _read(p)
+        except OSError:
+            problems[key] = "unreadable"
+            continue
         if hashlib.sha256(data).hexdigest() != hashes[key][0]:
             problems[key] = "changed"
             continue
         try:
-            media_type(data)
+            kind = media_type(data)
         except ValueError:
             problems[key] = "unsupported"
+            continue
+        if not complete(data, kind):
+            problems[key] = "corrupt"
             continue
         usable.append(r)
     return usable, problems

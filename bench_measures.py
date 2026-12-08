@@ -189,6 +189,7 @@ def compare(photos, price, cuts=None):
     sent = sum(1 for p in photos if not p.pack["confident"])
     extra_right = sum(combined_right) - sum(pack_named_right)
 
+    sent_cost_list = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, False) for p in answered if not p.pack["confident"])
     per_photo_list = sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, False) for p in answered) / len(answered) if answered else 0.0
     per_photo_paid = (
         sum(cost(p.cloud["tokens_in"], p.cloud["tokens_out"], price, bool(p.cloud.get("batch"))) for p in answered) / len(answered)
@@ -235,9 +236,11 @@ def compare(photos, price, cuts=None):
             "per_photo_list": per_photo_list,
             "per_photo_paid": per_photo_paid,
             "per_trip_list": per_photo_list * TRIP_PHOTOS,
-            "second_opinion_per_photo_list": per_photo_list * sent / n if n else 0.0,
-            "second_opinion_per_trip_list": per_photo_list * sent / n * TRIP_PHOTOS if n else 0.0,
-            "per_extra_right_list": per_photo_list * sent / extra_right if extra_right > 0 else None,
+            # The second opinion asks only about the photos the pack is not
+            # confident about, so its cost is theirs alone.
+            "second_opinion_per_photo_list": sent_cost_list / n if n else 0.0,
+            "second_opinion_per_trip_list": sent_cost_list / n * TRIP_PHOTOS if n else 0.0,
+            "per_extra_right_list": sent_cost_list / extra_right if extra_right > 0 else None,
         },
     }
 

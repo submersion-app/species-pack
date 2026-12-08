@@ -14,8 +14,8 @@ _spec = importlib.util.spec_from_file_location("bench_photos", os.path.join(_HER
 bench_photos = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench_photos)
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20 + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20 + b"\xff\xd9"
 
 
 def row(i, group="fish", underwater="yes", sample="natural", source="inaturalist"):
@@ -41,7 +41,7 @@ class HashTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.photos = self.dir.name
         self.rows = [row(1), row(2), row(3)]
-        for r, data in zip(self.rows, (JPEG, PNG, JPEG + b"x")):
+        for r, data in zip(self.rows, (JPEG, PNG, b"\xff\xd8\xff\xe1" + b"\x00" * 20 + b"\xff\xd9")):
             with open(os.path.join(self.photos, bench_photos.photo_key(r) + ".jpg"), "wb") as f:
                 f.write(data)
         self.path = os.path.join(self.photos, "hashes.csv")
@@ -78,6 +78,32 @@ class HashTests(unittest.TestCase):
         bench_photos.write_hashes(self.rows, self.photos, self.path)
         usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))
         self.assertEqual(problems, {"inaturalist_1": "unsupported"})
+        self.assertEqual(len(usable), 2)
+
+    def test_a_truncated_photo_is_corrupt(self):
+        with open(os.path.join(self.photos, "inaturalist_1.jpg"), "wb") as f:
+            f.write(b"\xff\xd8\xff")
+        bench_photos.write_hashes(self.rows, self.photos, self.path)
+        usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))
+        self.assertEqual(problems, {"inaturalist_1": "corrupt"})
+        self.assertEqual(len(usable), 2)
+
+    def test_a_photo_that_cannot_be_read_is_unreadable(self):
+        bench_photos.write_hashes(self.rows, self.photos, self.path)
+        hashes = bench_photos.read_hashes(self.path)
+        real = bench_photos._read
+
+        def failing(path):
+            if path.endswith("inaturalist_2.jpg"):
+                raise PermissionError("denied")
+            return real(path)
+
+        bench_photos._read = failing
+        try:
+            usable, problems = bench_photos.check_photos(self.rows, self.photos, hashes)
+        finally:
+            bench_photos._read = real
+        self.assertEqual(problems, {"inaturalist_2": "unreadable"})
         self.assertEqual(len(usable), 2)
 
     def test_an_unchanged_photo_is_usable(self):

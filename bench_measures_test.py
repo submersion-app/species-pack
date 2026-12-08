@@ -214,6 +214,13 @@ class CostTests(unittest.TestCase):
         self.assertAlmostEqual(r["per_photo_paid"], 0.007)
         self.assertAlmostEqual(r["per_trip_list"], 7.0)
 
+    def test_second_opinion_cost_counts_only_the_photos_it_sends(self):
+        confident = photo(1, pack(named=True, confident=True, right=True), cloud(0.9, right=True, tokens_in=250, tokens_out=0))
+        sent = photo(2, pack(), cloud(0.9, right=True, tokens_in=2500, tokens_out=0))
+        r = m.compare([confident, sent], PRICE)["cost"]
+        self.assertAlmostEqual(r["second_opinion_per_photo_list"], 0.005)
+        self.assertAlmostEqual(r["second_opinion_per_trip_list"], 2.5)
+
     def test_no_gain_has_no_cost_per_extra_right(self):
         photos = [photo(i, pack(named=True, confident=True, right=True), cloud(0.9, right=True)) for i in range(4)]
         self.assertIsNone(m.compare(photos, PRICE)["cost"]["per_extra_right_list"])

@@ -64,6 +64,16 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("Ctenochaetus", text)
 
 
+class FingerprintTests(unittest.TestCase):
+    def test_the_answer_fingerprint_follows_the_photo_and_its_prompt(self):
+        fp = bench_providers.answer_fingerprint
+        same = dict(ROW, lat="29.2")
+        moved = dict(ROW, region="hawaii")
+        self.assertEqual(fp("abc", ROW), fp("abc", same))
+        self.assertNotEqual(fp("abc", ROW), fp("abc", moved))
+        self.assertNotEqual(fp("abc", ROW), fp("abd", ROW))
+
+
 class ClaudeRequestTests(unittest.TestCase):
     def test_the_request_carries_the_real_media_type_effort_and_schema(self):
         p = bench_providers.ClaudeProvider(client=object()).request_params(OPUS, ROW, PNG)

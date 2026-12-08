@@ -20,7 +20,7 @@ import bench_photos  # noqa: E402
 import bench_providers  # noqa: E402
 import manifest as pack_manifest  # noqa: E402
 
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 20 + b"\xff\xd9"
 PACK_FILES = [{"name": "classifier", "sha256": "abc"}]
 COLUMNS = ["source", "id", "group", "underwater", "sample", "region", "lat", "lon", "created", "page_url", "label_name", "gbif_key"]
 CONFIG = "fake:fake-model"
@@ -137,7 +137,7 @@ class BenchmarkTests(unittest.TestCase):
             w.writerows(self.rows)
         for r in self.rows:
             with open(bench_photos.photo_path(os.path.join(self.work, "photos"), r), "wb") as f:
-                f.write(JPEG + r["id"].encode())
+                f.write(JPEG[:-2] + r["id"].encode() + JPEG[-2:])
         self.hashes = os.path.join(d, "hashes.csv")
         bench_photos.write_hashes(self.rows, os.path.join(self.work, "photos"), self.hashes)
         self.prices = os.path.join(d, "prices.json")
@@ -235,7 +235,13 @@ class BenchmarkTests(unittest.TestCase):
             bench_photos.photo_key(r): bench_providers.Answer("ok", "Right one", 0.9, 1000, 500) for r in self.rows
         }
         hashes = bench_photos.read_hashes(self.hashes)
-        pending = {"batches": ["batch_old"], "items": {bench_photos.photo_key(r): [bench_photos.photo_key(r), hashes[bench_photos.photo_key(r)][0]] for r in self.rows}}
+        pending = {
+            "batches": ["batch_old"],
+            "items": {
+                bench_photos.photo_key(r): [bench_photos.photo_key(r), bench_providers.answer_fingerprint(hashes[bench_photos.photo_key(r)][0], r)]
+                for r in self.rows
+            },
+        }
         bench_answers.save_pending(bench_answers.pending_path(config, root=self.root), pending)
         self.run_bench()
         self.assertEqual(FakeProvider.submitted, [])
@@ -293,6 +299,30 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(FakeProvider.calls), 6)
         with open(self.history) as f:
             self.assertEqual(len(f.readlines()), 1)
+
+    def test_a_label_changed_since_scoring_is_refused_before_any_call(self):
+        self.per_photo["both centreCrop"]["3"]["gbif_key"] = "99"
+        self.write(os.path.join(self.work, "per_photo.json"), self.per_photo)
+        with self.assertRaises(SystemExit) as e:
+            self.run_bench(direct=True)
+        self.assertIn("score.py", str(e.exception))
+        self.assertEqual(FakeProvider.calls, [])
+
+    def test_a_photo_whose_prompt_changed_is_asked_again(self):
+        self.run_bench(direct=True)
+        self.rows[2]["region"] = "hawaii"
+        with open(self.csv, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=COLUMNS)
+            w.writeheader()
+            w.writerows(self.rows)
+        FakeProvider.calls = []
+        self.run_bench(direct=True)
+        self.assertEqual(FakeProvider.calls, ["3"])
+
+    def test_a_trial_with_unanswered_photos_exits_with_an_error(self):
+        FakeProvider.fail_ids = {"2"}
+        self.assertEqual(self.run_bench(limit=6), 1)
+        self.assertFalse(os.path.exists(self.history))
 
     def test_a_changed_photo_is_never_sent(self):
         with open(bench_photos.photo_path(os.path.join(self.work, "photos"), self.rows[0]), "ab") as f:

@@ -31,7 +31,8 @@ def answers_path(config, root=ROOT):
 
 
 def load_answers(path):
-    """Stored answers by (photo key, photo sha256); a later line wins."""
+    """Stored answers by (photo key, answer fingerprint: the photo's bytes
+    and its prompt, bench_providers.answer_fingerprint); a later line wins."""
     out = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:

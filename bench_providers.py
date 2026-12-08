@@ -10,6 +10,7 @@ starts a new series in the history.
 """
 
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -53,6 +54,13 @@ def prompt_text(row):
     region = row["region"].replace("-", " ")
     lat, lon = round(float(row["lat"])), round(float(row["lon"]))
     return f"Region: {region}, near latitude {lat}, longitude {lon}.\nWhat species is this?"
+
+
+def answer_fingerprint(image_sha, row):
+    """What a stored answer was an answer to: the photo's bytes and the
+    question asked about it. A photo whose region or rounded place changes
+    in the test set is asked again, even though its image did not change."""
+    return hashlib.sha256(f"{image_sha}\n{prompt_text(row)}".encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

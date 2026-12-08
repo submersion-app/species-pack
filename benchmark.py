@@ -181,6 +181,13 @@ def run(
         raise SystemExit(f"no photo fingerprints at {hashes_path}: run benchmark.py fingerprint first")
 
     rows = bench_photos.compared_rows(testset.read_rows(csv_path), entries)
+    relabelled = sorted(r["id"] for r in rows if str(entries[r["id"]].get("gbif_key")) != r["gbif_key"])
+    if relabelled:
+        # The pack was scored against the old label: grading the cloud against
+        # the new one would compare the two on different answers.
+        raise SystemExit(
+            f"{len(relabelled)} photos have a different label from when score.py ran (for example {relabelled[:3]}): rerun score.py first"
+        )
     if limit:
         rows = bench_photos.trial_subset(rows, limit)
     photo_dir = os.path.join(work, "photos")
@@ -189,6 +196,8 @@ def run(
     for key, problem in sorted(problems.items()):
         out(f"left out {key}: {problem}")
     batch = not (direct or limit)
+    # What each stored answer must have answered: the photo and its prompt.
+    fingerprints = {bench_photos.photo_key(r): bench_providers.answer_fingerprint(hashes[bench_photos.photo_key(r)][0], r) for r in rows}
 
     providers = {c.slug: bench_providers.provider_for(c) for c in configs}
     errors = {c.slug: [] for c in configs}
@@ -202,7 +211,11 @@ def run(
                 out(f"{c.slug}: collecting {len(pending['batches'])} batches from an earlier run")
                 _collect(providers[c.slug], c, path, pending_file, pending["batches"], pending["items"], sleep, c.slug, errors[c.slug], out)
             stored = bench_answers.load_answers(path)
-            todos[c.slug] = [(r, hashes[bench_photos.photo_key(r)][0]) for r in rows if (bench_photos.photo_key(r), hashes[bench_photos.photo_key(r)][0]) not in stored]
+            todos[c.slug] = [
+                (r, fingerprints[bench_photos.photo_key(r)])
+                for r in rows
+                if (bench_photos.photo_key(r), fingerprints[bench_photos.photo_key(r)]) not in stored
+            ]
 
         total = 0.0
         for c in configs:
@@ -267,7 +280,7 @@ def run(
                         in_pack=e["in_pack"],
                         side=e["side"],
                         pack=e,
-                        cloud=_cloud(stored.get((key, hashes[key][0])), r, grader),
+                        cloud=_cloud(stored.get((key, fingerprints[key])), r, grader),
                     )
                 )
             by_config[c.slug] = photos
@@ -310,6 +323,9 @@ def run(
             out(f"{c.slug}: {len(errors[c.slug])} photos failed and were left unanswered")
 
     status = 0
+    if not offline and any(res["figures"]["all"]["photos"] > res["figures"]["all"]["answered"] for res in results):
+        # A run that left photos unanswered failed, trial or not.
+        status = 1
     if not limit and not offline and not rows:
         # Every photo was left out: a record would compare nothing, yet read
         # as a complete run.
