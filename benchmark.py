@@ -216,10 +216,18 @@ def run(
                     for row, sha in todo:
                         with open(bench_photos.photo_path(photo_dir, row), "rb") as f:
                             items.append((bench_photos.photo_key(row), row, f.read()))
-                    ids = providers[c.slug].submit_batches(c, items)
-                    pending = {"batches": ids, "items": {bench_photos.photo_key(r): [bench_photos.photo_key(r), sha] for r, sha in todo}}
+                    # The items are saved before anything is submitted and each
+                    # batch id as soon as it exists, so a failure partway never
+                    # loses a batch already paid for.
+                    pending = {"batches": [], "items": {bench_photos.photo_key(r): [bench_photos.photo_key(r), sha] for r, sha in todo}}
                     pending_file = bench_answers.pending_path(c, root=root)
                     bench_answers.save_pending(pending_file, pending)
+
+                    def submitted(batch_id, pending=pending, pending_file=pending_file):
+                        pending["batches"].append(batch_id)
+                        bench_answers.save_pending(pending_file, pending)
+
+                    ids = providers[c.slug].submit_batches(c, items, on_submitted=submitted)
                     out(f"{c.slug}: submitted {len(ids)} batches; an interrupted run collects them next time")
                     _collect(providers[c.slug], c, path, pending_file, ids, pending["items"], sleep, c.slug, errors[c.slug], out)
                 else:
@@ -251,16 +259,17 @@ def run(
                 )
             by_config[c.slug] = photos
             price = prices[c.model]
+            cuts = bench_measures.cutoffs(photos)
             results.append(
                 {
                     "config": c.slug,
-                    "figures": bench_measures.compare_both(photos, price),
+                    "figures": bench_measures.compare_both(photos, price, cuts),
                     "breakdowns": {
-                        "group": bench_measures.breakdown(photos, lambda p: p.group, price),
-                        "region": bench_measures.breakdown(photos, lambda p: p.region, price),
-                        "box size": bench_measures.breakdown(photos, bench_measures.size_key, price),
+                        "group": bench_measures.breakdown(photos, lambda p: p.group, price, cuts),
+                        "region": bench_measures.breakdown(photos, lambda p: p.region, price, cuts),
+                        "box size": bench_measures.breakdown(photos, bench_measures.size_key, price, cuts),
                     },
-                    "leakage": bench_measures.leakage(photos, price.get("training_cutoff"), price),
+                    "leakage": bench_measures.leakage(photos, price.get("training_cutoff"), price, cuts),
                     "lists": bench_measures.lists(photos),
                 }
             )
@@ -287,15 +296,26 @@ def run(
         if errors[c.slug]:
             out(f"{c.slug}: {len(errors[c.slug])} photos failed and were left unanswered")
 
+    status = 0
     if not limit and not offline:
+        added = 0
         for c, res in zip(configs, results):
+            unanswered = res["figures"]["all"]["photos"] - res["figures"]["all"]["answered"]
+            if unanswered:
+                # A partial run would count every missing answer as wrong and
+                # could not be told from a complete one later.
+                out(f"{c.slug}: {unanswered} photos have no answer, so this run was not added to the history; run again to ask them")
+                status = 1
+                continue
             record_meta = {k: v for k, v in meta.items() if k != "limit"}
             record_meta.update({"config": c.slug, "prices": prices[c.model]})
             bench_report.append_history(bench_report.history_record(record_meta, res["figures"]), history)
-        with open(page, "w", encoding="utf-8") as f:
-            f.write(bench_report.render_history(bench_report.read_history(history)))
-        out(f"added {len(configs)} records to {history}")
-    return 0
+            added += 1
+        if added:
+            with open(page, "w", encoding="utf-8") as f:
+                f.write(bench_report.render_history(bench_report.read_history(history)))
+            out(f"added {added} records to {history}")
+    return status
 
 
 def fingerprint(work=DEFAULT_WORK, *, csv_path=CSV, hashes_path=bench_photos.PHOTO_HASHES, force=False, out=print):

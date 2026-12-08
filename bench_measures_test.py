@@ -159,6 +159,49 @@ class SecondOpinionTests(unittest.TestCase):
         self.assertEqual(r["combined_precision"]["value"], 1.0)
 
 
+class SharedCutoffTests(unittest.TestCase):
+    def mixed(self):
+        photos = []
+        for i in range(60):
+            if i < 8:
+                # A small group where the pack names nothing: tuned on its
+                # own, it would have no precision to match.
+                photos.append(photo(i, pack(), cloud(0.9, right=True), group="crabs"))
+            elif i % 2:
+                photos.append(photo(i, pack(named=True, confident=True, right=True), cloud(0.9, right=True)))
+            else:
+                photos.append(photo(i, pack(named=True, right=False), cloud(0.9, right=True)))
+        return photos
+
+    def test_breakdowns_add_up_to_the_headline(self):
+        photos = self.mixed()
+        whole = m.compare(photos, PRICE)["second_opinion"]["extra_right"]
+        parts = m.breakdown(photos, lambda p: p.group, PRICE)
+        self.assertEqual(sum(g["second_opinion"]["extra_right"] for g in parts.values()), whole)
+
+    def test_the_in_pack_view_uses_the_cut_offs_of_all_photos(self):
+        photos = self.mixed()
+        outside = [photo(100 + i, pack(), cloud(0.9, right=True), in_pack=False) for i in range(4)]
+        both = m.compare_both(photos + outside, PRICE)
+        alone = m.compare(photos + outside, PRICE)
+        self.assertEqual(both["all"], alone)
+        self.assertEqual(both["in_pack"]["second_opinion"]["extra_right"], alone["second_opinion"]["extra_right"] - 4)
+
+    def test_the_second_opinion_cut_off_is_chosen_on_the_photos_it_is_used_on(self):
+        # The cloud is right wherever the pack is confident and wrong
+        # everywhere else: over all photos it looks as accurate as the pack,
+        # but on the photos it would answer it is always wrong.
+        photos = [
+            photo(i, pack(named=True, confident=True, right=True), cloud(0.9, right=True))
+            if i % 2
+            else photo(i, pack(named=True, right=False), cloud(0.9, right=False))
+            for i in range(40)
+        ]
+        r = m.compare(photos, PRICE)["second_opinion"]
+        self.assertEqual(r["cloud_named"], 0)
+        self.assertEqual(r["cloud_precision"]["n"], 0)
+
+
 class CostTests(unittest.TestCase):
     def test_the_batch_discount_halves_what_is_paid(self):
         self.assertAlmostEqual(m.cost(1000, 500, PRICE, batch=False), 0.014)

@@ -121,8 +121,9 @@ def _named(p, cutoff):
 
 def second_opinion_outcome(p, cutoff):
     """Who names photo `p` and whether rightly: the pack when it is
-    confident; else the cloud model when it clears `cutoff` (its
-    matched-precision cut-off); else the pack's suggestion; else nobody."""
+    confident; else the cloud model when it clears `cutoff` (its second
+    opinion cut-off, from cutoffs()); else the pack's suggestion; else
+    nobody."""
     if p.pack["confident"]:
         return ("pack", bool(p.pack["top1_right"]))
     if _named(p, cutoff):
@@ -147,23 +148,42 @@ def _paired(a, b):
     return bars.mcnemar_p(only_a, only_b)
 
 
-def compare(photos, price):
+def cutoffs(photos):
+    """Every photo's cross-fitted cut-offs, chosen once on all compared
+    photos so that every subset (a group, a region, the species the pack
+    carries) is scored by the rule the app would run:
+
+    - `coverage`: the cloud names the same share as the pack;
+    - `precision`: the cloud's names are as accurate as the pack's;
+    - `second`: the same target as `precision`, chosen only on the photos
+      the second opinion asks the cloud about (the pack not confident),
+      since those are harder than the rest."""
+    return {
+        "coverage": cross_fit(photos, lambda ps: cutoff_for_coverage(_pairs(ps), _pack_coverage(ps))),
+        "precision": cross_fit(photos, lambda ps: cutoff_for_precision(_pairs(ps), _pack_precision(ps))),
+        "second": cross_fit(
+            photos, lambda ps: cutoff_for_precision(_pairs([p for p in ps if not p.pack["confident"]]), _pack_precision(ps))
+        ),
+    }
+
+
+def compare(photos, price, cuts=None):
+    """The comparison on `photos`, with cut-offs from `cuts` (cutoffs() of
+    the whole compared set) or, when not given, chosen on `photos`."""
+    cuts = cuts or cutoffs(photos)
     n = len(photos)
     answered = [p for p in photos if p.cloud]
     pack_top1 = [bool(p.pack["top1_right"]) for p in photos]
     cloud_top1 = [cloud_right(p) for p in photos]
 
-    def matched(choose):
-        cutoffs = cross_fit(photos, choose)
-        named = [_named(p, cutoffs[p.id]) for p in photos]
+    def matched(kind):
+        named = [_named(p, cuts[kind][p.id]) for p in photos]
         right = sum(1 for p, x in zip(photos, named) if x and cloud_right(p))
         return {"coverage": _rate(sum(named), n), "precision": _rate(right, sum(named))}
 
-    coverage_cut = lambda ps: cutoff_for_coverage(_pairs(ps), _pack_coverage(ps))  # noqa: E731
-    precision_cut = lambda ps: cutoff_for_precision(_pairs(ps), _pack_precision(ps))  # noqa: E731
-
-    precision_cutoffs = cross_fit(photos, precision_cut)
-    outcomes = [second_opinion_outcome(p, precision_cutoffs[p.id]) for p in photos]
+    outcomes = [second_opinion_outcome(p, cuts["second"][p.id]) for p in photos]
+    cloud_named = sum(1 for who, _ in outcomes if who == "cloud")
+    cloud_named_right = sum(1 for who, right in outcomes if who == "cloud" and right)
     combined_right = [right for _, right in outcomes]
     pack_named_right = [bool(p.pack["named_right"]) for p in photos]
     sent = sum(1 for p in photos if not p.pack["confident"])
@@ -195,8 +215,8 @@ def compare(photos, price):
             "precision": _rate(sum(pack_named_right), sum(p.pack["named"] for p in photos)),
         },
         "top1": {"pack": _rate(sum(pack_top1), n), "cloud": _rate(sum(cloud_top1), n), "p": _paired(pack_top1, cloud_top1)},
-        "matched_coverage": matched(coverage_cut),
-        "matched_precision": matched(precision_cut),
+        "matched_coverage": matched("coverage"),
+        "matched_precision": matched("precision"),
         "confidently_wrong": {
             "pack": _rate(sum(bool(p.pack["confident_wrong"]) for p in photos), n),
             "cloud": _rate(sum(1 for p in photos if confidence(p) >= CONFIDENT and not cloud_right(p)), n),
@@ -206,6 +226,8 @@ def compare(photos, price):
             "combined_coverage": _rate(sum(1 for who, _ in outcomes if who), n),
             "combined_precision": _rate(sum(combined_right), sum(1 for who, _ in outcomes if who)),
             "extra_right": extra_right,
+            "cloud_named": cloud_named,
+            "cloud_precision": _rate(cloud_named_right, cloud_named),
             "p": _paired(combined_right, pack_named_right),
         },
         "curve": curve,
@@ -214,27 +236,30 @@ def compare(photos, price):
             "per_photo_paid": per_photo_paid,
             "per_trip_list": per_photo_list * TRIP_PHOTOS,
             "second_opinion_per_photo_list": per_photo_list * sent / n if n else 0.0,
+            "second_opinion_per_trip_list": per_photo_list * sent / n * TRIP_PHOTOS if n else 0.0,
             "per_extra_right_list": per_photo_list * sent / extra_right if extra_right > 0 else None,
         },
     }
 
 
-def compare_both(photos, price):
-    return {"all": compare(photos, price), "in_pack": compare([p for p in photos if p.in_pack], price)}
+def compare_both(photos, price, cuts=None):
+    cuts = cuts or cutoffs(photos)
+    return {"all": compare(photos, price, cuts), "in_pack": compare([p for p in photos if p.in_pack], price, cuts)}
 
 
 def size_key(p):
     return "no box" if p.side is None else metrics.size_bucket(p.side)
 
 
-def breakdown(photos, key, price):
+def breakdown(photos, key, price, cuts=None):
+    cuts = cuts or cutoffs(photos)
     groups = {}
     for p in photos:
         groups.setdefault(key(p), []).append(p)
-    return {k: compare(groups[k], price) for k in sorted(groups)}
+    return {k: compare(groups[k], price, cuts) for k in sorted(groups)}
 
 
-def leakage(photos, cutoff_date, price):
+def leakage(photos, cutoff_date, price, cuts=None):
     """The comparison on photos taken on or after the model's training
     cutoff and on the rest, when each side has at least LEAKAGE_MIN."""
     if not cutoff_date:
@@ -243,7 +268,8 @@ def leakage(photos, cutoff_date, price):
     before = [p for p in photos if p.created[:10] < cutoff_date]
     if len(after) < LEAKAGE_MIN or len(before) < LEAKAGE_MIN:
         return None
-    return {"cutoff": cutoff_date, "before": compare(before, price), "after": compare(after, price)}
+    cuts = cuts or cutoffs(photos)
+    return {"cutoff": cutoff_date, "before": compare(before, price, cuts), "after": compare(after, price, cuts)}
 
 
 def _entry(p):

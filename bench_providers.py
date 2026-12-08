@@ -76,7 +76,7 @@ def parse_config(text):
 
 @dataclass(frozen=True)
 class Answer:
-    status: str  # ok, refusal or truncated
+    status: str  # ok, refusal, truncated or invalid (confidence outside 0 to 1)
     name: str | None
     confidence: float | None
     tokens_in: int
@@ -152,17 +152,27 @@ class ClaudeProvider:
             return Answer("truncated", None, None, tokens_in, tokens_out)
         text = next((b.text for b in message.content if b.type == "text"), "")
         data = json.loads(text)
-        return Answer("ok", data["scientific_name"], float(data["confidence"]), tokens_in, tokens_out)
+        confidence = float(data["confidence"])
+        # A confidence outside 0 to 1 (85 for 85%) cannot be compared with
+        # the others: kept, so it is not asked again, but never named.
+        status = "ok" if 0.0 <= confidence <= 1.0 else "invalid"
+        return Answer(status, data["scientific_name"], confidence, tokens_in, tokens_out)
 
     def ask(self, config, row, image):
         return self.answer_from_message(self._client().messages.create(**self.request_params(config, row, image)))
 
-    def submit_batches(self, config, items, limit=MAX_BATCH_BYTES):
+    def submit_batches(self, config, items, limit=MAX_BATCH_BYTES, on_submitted=None):
         """Submits `(custom_id, row, image)` items as as many batches as the
-        size limit needs; returns the batch ids in order."""
+        size limit needs; returns the batch ids in order. `on_submitted` is
+        told each id as soon as its batch exists, so a failure creating a
+        later batch never loses one already paid for."""
         requests = [{"custom_id": cid, "params": self.request_params(config, row, image)} for cid, row, image in items]
-        chunks = chunk_by_size(requests, lambda r: len(json.dumps(r)), limit)
-        return [self._client().messages.batches.create(requests=chunk).id for chunk in chunks]
+        ids = []
+        for chunk in chunk_by_size(requests, lambda r: len(json.dumps(r)), limit):
+            ids.append(self._client().messages.batches.create(requests=chunk).id)
+            if on_submitted:
+                on_submitted(ids[-1])
+        return ids
 
     def batch_state(self, batch_id):
         return self._client().messages.batches.retrieve(batch_id).processing_status

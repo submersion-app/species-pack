@@ -25,7 +25,9 @@ def testset_fingerprint(csv_path):
 
 
 def headline(figures):
-    """The figures a history record keeps from one compare()."""
+    """The figures a history record keeps from one compare(): each matched
+    comparison with the coverage and precision it reached, the pack's own,
+    and the whole second opinion."""
     return {
         "photos": figures["photos"],
         "answered": figures["answered"],
@@ -34,8 +36,8 @@ def headline(figures):
         "top1_pack": figures["top1"]["pack"],
         "top1_cloud": figures["top1"]["cloud"],
         "top1_p": figures["top1"]["p"],
-        "cloud_precision_at_pack_coverage": figures["matched_coverage"]["precision"],
-        "cloud_coverage_at_pack_precision": figures["matched_precision"]["coverage"],
+        "matched_coverage": figures["matched_coverage"],
+        "matched_precision": figures["matched_precision"],
         "confidently_wrong_pack": figures["confidently_wrong"]["pack"],
         "confidently_wrong_cloud": figures["confidently_wrong"]["cloud"],
         "second_opinion": figures["second_opinion"],
@@ -91,13 +93,13 @@ def render_history(records):
         lines += [
             f"## Series: test set {testset[:12]}, prompt {prompt}, grading {grading}",
             "",
-            "| Date | Model | Pack | Photos | Top-1 pack | Top-1 cloud | Extra right (second opinion) | $/photo (list) | $ per extra right |",
+            "| Date | Model | Pack | Answered | Top-1 pack | Top-1 cloud | Extra right (second opinion) | $/photo (list) | $ per extra right |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for rec in sorted(series[(testset, prompt, grading)], key=lambda r: (r["date"], r["config"])):
             f = rec["figures"]["all"]
             lines.append(
-                f"| {rec['date']} | {rec['config']} | {rec['pack_version']} | {f['photos']} | {pct(f['top1_pack'])} | "
+                f"| {rec['date']} | {rec['config']} | {rec['pack_version']} | {f['answered']}/{f['photos']} | {pct(f['top1_pack'])} | "
                 f"{pct(f['top1_cloud'])} | {f['second_opinion']['extra_right']} | {money(f['cost']['per_photo_list'])} | "
                 f"{money(f['cost']['per_extra_right_list'], 3)} |"
             )
@@ -105,22 +107,35 @@ def render_history(records):
     return "\n".join(lines)
 
 
-def _summary_table(results, which):
-    lines = [
-        "| Model | Photos | Answered | Top-1 pack | Top-1 cloud | p | Cloud precision at pack coverage | Cloud coverage at pack precision | Confidently wrong, pack / cloud | Second opinion: sent, extra right | $/photo list | $/photo paid | $ per 500-photo trip | $ per extra right |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+def _pair(rates):
+    return f"{pct(rates['coverage'])}, {pct(rates['precision'])}"
+
+
+def _summary_tables(results, which):
+    accuracy = [
+        "| Model | Photos | Answered | Top-1 pack | Top-1 cloud | p | Pack coverage | Pack precision | At pack coverage: cloud coverage, precision | At pack precision: cloud coverage, precision | Confidently wrong, pack / cloud |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    second = [
+        "| Model | Sent to cloud | Second opinion coverage | Second opinion precision | Cloud names' precision | Extra right | p | $/photo list | $/photo paid | $ per 500-photo trip | $ per trip, second opinion | $ per extra right |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for res in results:
         f = res["figures"][which]
         so, cost = f["second_opinion"], f["cost"]
-        lines.append(
+        accuracy.append(
             f"| {res['config']} | {f['photos']} | {f['answered']} | {pct(f['top1']['pack'])} | {pct(f['top1']['cloud'])} | "
-            f"{f['top1']['p']:.3f} | {pct(f['matched_coverage']['precision'])} | {pct(f['matched_precision']['coverage'])} | "
-            f"{pct(f['confidently_wrong']['pack'])} / {pct(f['confidently_wrong']['cloud'])} | {so['sent']}, {so['extra_right']} | "
-            f"{money(cost['per_photo_list'])} | {money(cost['per_photo_paid'])} | {money(cost['per_trip_list'], 2)} | "
+            f"{f['top1']['p']:.3f} | {pct(f['pack']['coverage'])} | {pct(f['pack']['precision'])} | "
+            f"{_pair(f['matched_coverage'])} | {_pair(f['matched_precision'])} | "
+            f"{pct(f['confidently_wrong']['pack'])} / {pct(f['confidently_wrong']['cloud'])} |"
+        )
+        second.append(
+            f"| {res['config']} | {so['sent']} | {pct(so['combined_coverage'])} | {pct(so['combined_precision'])} | "
+            f"{pct(so['cloud_precision'])} | {so['extra_right']} | {so['p']:.3f} | {money(cost['per_photo_list'])} | "
+            f"{money(cost['per_photo_paid'])} | {money(cost['per_trip_list'], 2)} | {money(cost['second_opinion_per_trip_list'], 2)} | "
             f"{money(cost['per_extra_right_list'], 3)} |"
         )
-    return lines
+    return ["### Accuracy", "", *accuracy, "", "### Second opinion and cost", "", *second, ""]
 
 
 def _photo_list(entries):
@@ -148,21 +163,32 @@ def render_report(meta, results, everyone_wrong):
         "The second opinion keeps the pack's confident names and uses the cloud model's answer for the rest only "
         "when it is at least as accurate as the pack's names.",
         "",
+        "Matched comparisons show the coverage and precision the cloud model actually reached: confidences come in steps, "
+        "so a cut-off matched to the pack's coverage can name fewer photos. Cloud names' precision is the precision of the "
+        "names the second opinion takes from the cloud model alone.",
+        "",
         "## All photos",
         "",
-        *_summary_table(results, "all"),
-        "",
+        *_summary_tables(results, "all"),
         "## Species the pack carries",
         "",
-        *_summary_table(results, "in_pack"),
-        "",
+        *_summary_tables(results, "in_pack"),
     ]
     for res in results:
         lines += [f"## {res['config']}", ""]
         for name, groups in res["breakdowns"].items():
-            lines += [f"### By {name}", "", "| | Photos | Top-1 pack | Top-1 cloud | Second opinion extra right |", "| --- | --- | --- | --- | --- |"]
+            lines += [
+                f"### By {name}",
+                "",
+                f"| {name.capitalize()} | Photos | Top-1 pack | Top-1 cloud | Pack coverage, precision | Second opinion coverage, precision | Extra right |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ]
             for k, f in groups.items():
-                lines.append(f"| {k} | {f['photos']} | {pct(f['top1']['pack'])} | {pct(f['top1']['cloud'])} | {f['second_opinion']['extra_right']} |")
+                so = f["second_opinion"]
+                lines.append(
+                    f"| {k} | {f['photos']} | {pct(f['top1']['pack'])} | {pct(f['top1']['cloud'])} | {_pair(f['pack'])} | "
+                    f"{pct(so['combined_coverage'])}, {pct(so['combined_precision'])} | {so['extra_right']} |"
+                )
             lines.append("")
         lines += ["### Coverage and precision by confidence", "", "| Cut-off | Coverage | Precision |", "| --- | --- | --- |"]
         for point in res["figures"]["all"]["curve"]:

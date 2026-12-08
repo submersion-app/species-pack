@@ -72,6 +72,14 @@ class HashTests(unittest.TestCase):
         )
         self.assertEqual(usable, [])
 
+    def test_a_photo_that_is_not_an_image_is_unsupported(self):
+        with open(os.path.join(self.photos, "inaturalist_1.jpg"), "wb") as f:
+            f.write(b"<html>gone</html>")
+        bench_photos.write_hashes(self.rows, self.photos, self.path)
+        usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))
+        self.assertEqual(problems, {"inaturalist_1": "unsupported"})
+        self.assertEqual(len(usable), 2)
+
     def test_an_unchanged_photo_is_usable(self):
         bench_photos.write_hashes(self.rows, self.photos, self.path)
         usable, problems = bench_photos.check_photos(self.rows, self.photos, bench_photos.read_hashes(self.path))

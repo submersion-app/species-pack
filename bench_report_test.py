@@ -90,6 +90,21 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(record["figures"]["all"]["top1_cloud"]["hits"], 2)
         self.assertIn("per_extra_right_list", record["figures"]["all"]["cost"])
 
+    def test_the_headline_keeps_what_reading_the_matched_figures_needs(self):
+        f = r.history_record(meta(), m.compare_both(PHOTOS, PRICE))["figures"]["all"]
+        for k in ("pack_coverage", "pack_precision"):
+            self.assertIn("n", f[k])
+        for k in ("matched_coverage", "matched_precision"):
+            self.assertEqual(set(f[k]), {"coverage", "precision"})
+        for k in ("combined_coverage", "combined_precision", "cloud_precision", "p", "sent", "extra_right"):
+            self.assertIn(k, f["second_opinion"])
+        self.assertIn("second_opinion_per_trip_list", f["cost"])
+
+    def test_the_history_page_shows_how_many_photos_were_answered(self):
+        page = r.render_history([r.history_record(meta(), m.compare_both(PHOTOS, PRICE))])
+        self.assertIn("Answered", page)
+        self.assertIn("| 3/3 |", page)
+
     def test_a_prompt_change_starts_a_new_series(self):
         figures = m.compare_both(PHOTOS, PRICE)
         records = [r.history_record(meta(), figures), r.history_record(meta(prompt_version=2, date="2027-01-01"), figures)]
@@ -127,6 +142,17 @@ class ReportTests(unittest.TestCase):
     def test_the_report_names_the_pack_and_the_model(self):
         self.assertIn("2026.11.20.0513", self.text)
         self.assertIn("claude:claude-opus-5-5:effort=medium", self.text)
+
+    def test_the_report_shows_the_pack_and_the_achieved_matched_figures(self):
+        for heading in ("Pack coverage", "Pack precision", "At pack coverage: cloud coverage, precision", "At pack precision: cloud coverage, precision"):
+            self.assertIn(heading, self.text)
+
+    def test_the_report_shows_the_whole_second_opinion(self):
+        for heading in ("Second opinion coverage", "Second opinion precision", "Cloud names' precision", "$ per trip, second opinion"):
+            self.assertIn(heading, self.text)
+
+    def test_breakdowns_show_more_than_top1(self):
+        self.assertIn("| Group | Photos | Top-1 pack | Top-1 cloud | Pack coverage, precision | Second opinion coverage, precision | Extra right |", self.text)
 
     def test_rendered_text_has_no_dashes(self):
         page = r.render_history([r.history_record(meta(), m.compare_both(PHOTOS, PRICE))])

@@ -79,6 +79,10 @@ class ClaudeAnswerTests(unittest.TestCase):
         a = self.provider.answer_from_message(message(stop="refusal", text=None, details=NS(category="bio")))
         self.assertEqual((a.status, a.name, a.confidence, a.note), ("refusal", None, None, "bio"))
 
+    def test_a_confidence_outside_zero_to_one_is_invalid(self):
+        a = self.provider.answer_from_message(message(text='{"scientific_name": "Chromis viridis", "confidence": 85}'))
+        self.assertEqual((a.status, a.name, a.confidence), ("invalid", "Chromis viridis", 85.0))
+
     def test_a_cut_off_answer_is_truncated(self):
         a = self.provider.answer_from_message(message(stop="max_tokens", text='{"scientific'))
         self.assertEqual((a.status, a.name), ("truncated", None))
@@ -111,6 +115,22 @@ class BatchTests(unittest.TestCase):
         ids = provider.submit_batches(OPUS, items, limit=one * 2 + 1)
         self.assertEqual(ids, ["batch_1", "batch_2"])
         self.assertEqual([r["custom_id"] for r in created[0]], ["photo_0", "photo_1"])
+
+    def test_each_batch_id_is_reported_as_soon_as_it_is_created(self):
+        created, reported = [], []
+
+        def create(requests):
+            created.append(requests)
+            if len(created) == 2:
+                raise ConnectionError("network down")
+            return NS(id=f"batch_{len(created)}")
+
+        provider = bench_providers.ClaudeProvider(client=NS(messages=NS(batches=NS(create=create))))
+        items = [(f"photo_{i}", ROW, PNG) for i in range(3)]
+        one = len(json.dumps({"custom_id": "photo_0", "params": provider.request_params(OPUS, ROW, PNG)}))
+        with self.assertRaises(ConnectionError):
+            provider.submit_batches(OPUS, items, limit=one * 2 + 1, on_submitted=reported.append)
+        self.assertEqual(reported, ["batch_1"])
 
     def test_batch_results_map_errors_to_exceptions(self):
         results = [

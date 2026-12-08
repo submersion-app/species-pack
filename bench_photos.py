@@ -42,9 +42,13 @@ def media_type(data):
     raise ValueError("not a JPEG, PNG, GIF or WebP image")
 
 
-def _fingerprint(path):
+def _read(path):
     with open(path, "rb") as f:
-        data = f.read()
+        return f.read()
+
+
+def _fingerprint(path):
+    data = _read(path)
     return hashlib.sha256(data).hexdigest(), len(data)
 
 
@@ -71,20 +75,29 @@ def read_hashes(path):
 
 
 def check_photos(rows, photo_dir, hashes):
-    """The rows whose photo is there and unchanged, and the problems of the
-    rest by photo key: `missing`, `changed` or `unrecorded` (never
-    fingerprinted, so a change could not be seen)."""
+    """The rows whose photo is there, unchanged and an image a model can
+    read, and the problems of the rest by photo key: `missing`, `changed`,
+    `unrecorded` (never fingerprinted, so a change could not be seen) or
+    `unsupported` (not a JPEG, PNG, GIF or WebP)."""
     usable, problems = [], {}
     for r in rows:
         key, p = photo_key(r), photo_path(photo_dir, r)
         if not os.path.exists(p):
             problems[key] = "missing"
-        elif key not in hashes:
+            continue
+        if key not in hashes:
             problems[key] = "unrecorded"
-        elif _fingerprint(p)[0] != hashes[key][0]:
+            continue
+        data = _read(p)
+        if hashlib.sha256(data).hexdigest() != hashes[key][0]:
             problems[key] = "changed"
-        else:
-            usable.append(r)
+            continue
+        try:
+            media_type(data)
+        except ValueError:
+            problems[key] = "unsupported"
+            continue
+        usable.append(r)
     return usable, problems
 
 

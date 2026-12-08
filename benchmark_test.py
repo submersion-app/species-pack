@@ -39,11 +39,22 @@ class FakeProvider:
             raise RuntimeError("overloaded")
         return bench_providers.Answer("ok", "Right one" if int(row["id"]) % 2 else "Wrong one", 0.9, 1000, 500)
 
-    def submit_batches(self, config, items, limit=None):
-        FakeProvider.submitted.append([cid for cid, _, _ in items])
-        for cid, row, image in items:
-            FakeProvider.answers[cid] = self.ask(config, row, image)
-        return [f"batch_{len(FakeProvider.submitted)}"]
+    fail_second_batch = False
+
+    def submit_batches(self, config, items, limit=None, on_submitted=None):
+        chunks = [items[: len(items) // 2], items[len(items) // 2 :]] if FakeProvider.fail_second_batch else [items]
+        ids = []
+        for n, chunk in enumerate(chunks):
+            if n == 1:
+                FakeProvider.fail_second_batch = False
+                raise ConnectionError("network down")
+            FakeProvider.submitted.append([cid for cid, _, _ in chunk])
+            for cid, row, image in chunk:
+                FakeProvider.answers[cid] = self.ask(config, row, image)
+            ids.append(f"batch_{len(FakeProvider.submitted)}")
+            if on_submitted:
+                on_submitted(ids[-1])
+        return ids
 
     def batch_state(self, batch_id):
         return "ended"
@@ -63,6 +74,7 @@ def fake_fetch(url):
 class BenchmarkTests(unittest.TestCase):
     def setUp(self):
         FakeProvider.calls, FakeProvider.submitted, FakeProvider.fail_ids, FakeProvider.answers = [], [], set(), {}
+        FakeProvider.fail_second_batch = False
         bench_providers.PROVIDERS["fake"] = FakeProvider
         self.dir = tempfile.TemporaryDirectory()
         d = self.dir.name
@@ -210,6 +222,32 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(FakeProvider.submitted, [])
         self.assertEqual(len(bench_answers.load_answers(bench_answers.answers_path(config, root=self.root))), 6)
         self.assertEqual(bench_answers.load_pending(bench_answers.pending_path(config, root=self.root)), {"batches": [], "items": {}})
+
+    def test_a_batch_already_submitted_is_kept_when_a_later_one_fails(self):
+        FakeProvider.fail_second_batch = True
+        with self.assertRaises(ConnectionError):
+            self.run_bench()
+        config = bench_providers.parse_config(CONFIG)
+        pending = bench_answers.load_pending(bench_answers.pending_path(config, root=self.root))
+        self.assertEqual(pending["batches"], ["batch_1"])
+        first = FakeProvider.submitted[0]
+        FakeProvider.calls = []
+        self.run_bench()
+        resubmitted = [cid for batch in FakeProvider.submitted[1:] for cid in batch]
+        self.assertEqual(sorted(resubmitted + first), sorted(bench_photos.photo_key(r) for r in self.rows))
+        self.assertFalse(set(first) & set(resubmitted))
+
+    def test_a_full_run_with_unanswered_photos_stays_out_of_the_history(self):
+        FakeProvider.fail_ids = {"2"}
+        self.assertEqual(self.run_bench(direct=True, limit=None), 1)
+        self.assertFalse(os.path.exists(self.history))
+        self.assertTrue(any("not added to the history" in line for line in self.out))
+        FakeProvider.fail_ids = set()
+        FakeProvider.calls = []
+        self.assertEqual(self.run_bench(direct=True), 0)
+        self.assertEqual(FakeProvider.calls, ["2"])
+        with open(self.history) as f:
+            self.assertEqual(len(f.readlines()), 1)
 
     def test_a_changed_photo_is_never_sent(self):
         with open(bench_photos.photo_path(os.path.join(self.work, "photos"), self.rows[0]), "ab") as f:
