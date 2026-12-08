@@ -179,6 +179,10 @@ def run(
     if limit is not None and limit < 1:
         # `--limit 0` would otherwise read as no limit: a full, paid run.
         raise SystemExit(f"--limit must be at least 1, not {limit}")
+    configs = [c for c in configs if not isinstance(c, str) or c.strip()]
+    if not configs:
+        # A run with no model would compare nothing and still report success.
+        raise SystemExit("no model to run: give --models provider:model[,provider:model...]")
     version, setup, entries = pack_side(pack, work)
     configs = [bench_providers.parse_config(c) if isinstance(c, str) else c for c in configs]
     # A model named twice would be asked, and paid for, twice.

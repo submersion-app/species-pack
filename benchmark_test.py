@@ -396,6 +396,15 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("--max-usd", text)
         self.assertIn("estimate", text[text.index("--max-usd") :])
 
+    def test_an_empty_model_list_is_refused(self):
+        for configs in ([], ["", " "]):
+            with self.assertRaises(SystemExit) as e:
+                self.run_bench(configs=configs)
+            self.assertIn("model", str(e.exception))
+        self.assertFalse(os.path.exists(self.history))
+        with self.assertRaises(SystemExit):
+            benchmark.main(["run", "--pack", self.pack, "--models", ",", "--work", self.work])
+
     def test_fingerprinting_refuses_to_overwrite_without_force(self):
         with self.assertRaises(SystemExit):
             benchmark.fingerprint(self.work, csv_path=self.csv, hashes_path=self.hashes, out=self.out.append)
