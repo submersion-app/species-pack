@@ -47,6 +47,14 @@ def load_answers(path):
     return out
 
 
+def needs_asking_again(record, max_tokens=None):
+    """Whether a stored answer was cut off under a lower output limit than
+    `max_tokens` (default the current one), so asking again with more room
+    could finish it. One cut off at the current limit would be cut off again."""
+    limit = bench_providers.MAX_TOKENS if max_tokens is None else max_tokens
+    return record.get("status") == "truncated" and (record.get("tokens_out") or 0) < limit
+
+
 def append_answer(path, key, sha, answer, batch):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     record = {"key": key, "sha256": sha, **dataclasses.asdict(answer), "batch": batch}

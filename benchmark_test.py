@@ -325,6 +325,20 @@ class BenchmarkTests(unittest.TestCase):
         self.run_bench(direct=True)
         self.assertEqual(FakeProvider.calls, ["3"])
 
+    def test_an_answer_cut_off_under_a_lower_limit_is_asked_again(self):
+        self.run_bench(direct=True)
+        path = bench_answers.answers_path(bench_providers.parse_config(CONFIG), root=self.root)
+        with open(path) as f:
+            stored = {r["key"]: r for r in map(json.loads, f)}
+        with open(path, "a") as f:
+            for key, tokens in (("inaturalist_3", bench_providers.MAX_TOKENS - 1), ("inaturalist_4", bench_providers.MAX_TOKENS)):
+                cut = dict(stored[key], status="truncated", name=None, confidence=None, tokens_out=tokens)
+                f.write(json.dumps(cut) + "\n")
+        FakeProvider.calls = []
+        self.run_bench(direct=True)
+        # Cut off at the current limit, it would be cut off again: left alone.
+        self.assertEqual(FakeProvider.calls, ["3"])
+
     def test_a_trial_with_unanswered_photos_exits_with_an_error(self):
         FakeProvider.fail_ids = {"2"}
         self.assertEqual(self.run_bench(limit=6), 1)

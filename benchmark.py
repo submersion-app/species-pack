@@ -236,6 +236,7 @@ def run(
                 (r, fingerprints[bench_photos.photo_key(r)])
                 for r in rows
                 if (bench_photos.photo_key(r), fingerprints[bench_photos.photo_key(r)]) not in stored
+                or bench_answers.needs_asking_again(stored[(bench_photos.photo_key(r), fingerprints[bench_photos.photo_key(r)])])
             ]
 
         total = 0.0

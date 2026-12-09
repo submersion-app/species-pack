@@ -58,6 +58,19 @@ class AnswerStoreTests(unittest.TestCase):
         self.assertNotIn(("inaturalist_1", "def"), bench_answers.load_answers(self.path))
 
 
+class AskAgainTests(unittest.TestCase):
+    def test_only_an_answer_cut_off_under_a_lower_limit_is_asked_again(self):
+        ask = bench_answers.needs_asking_again
+        self.assertTrue(ask({"status": "truncated", "tokens_out": 16000}, 64000))
+        self.assertFalse(ask({"status": "truncated", "tokens_out": 64000}, 64000))
+        self.assertFalse(ask({"status": "ok", "tokens_out": 16000}, 64000))
+        self.assertFalse(ask({"status": "refusal", "tokens_out": 900}, 64000))
+
+    def test_the_current_limit_is_the_default(self):
+        cut = {"status": "truncated", "tokens_out": bench_providers.MAX_TOKENS - 1}
+        self.assertTrue(bench_answers.needs_asking_again(cut))
+
+
 class PendingTests(unittest.TestCase):
     def test_pending_batches_round_trip_and_clear(self):
         with tempfile.TemporaryDirectory() as root:
