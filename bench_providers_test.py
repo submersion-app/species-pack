@@ -84,7 +84,7 @@ class ClaudeRequestTests(unittest.TestCase):
         p = bench_providers.ClaudeProvider(client=object()).request_params(OPUS, ROW, PNG)
         image = p["messages"][0]["content"][0]
         self.assertEqual(image["source"]["media_type"], "image/png")
-        self.assertEqual(p["max_tokens"], 16000)
+        self.assertEqual(p["max_tokens"], 64000)
         self.assertEqual(p["model"], "claude-opus-5-5")
         self.assertEqual(
             p["output_config"], {"effort": "medium", "format": {"type": "json_schema", "schema": bench_providers.ANSWER_SCHEMA}}
@@ -116,11 +116,20 @@ class ClaudeAnswerTests(unittest.TestCase):
         a = self.provider.answer_from_message(message(stop="max_tokens", text='{"scientific'))
         self.assertEqual((a.status, a.name), ("truncated", None))
 
-    def test_asking_sends_the_request_and_reads_the_answer(self):
+    def test_asking_streams_the_request_and_reads_the_answer(self):
         sent = []
-        client = NS(messages=NS(create=lambda **kw: sent.append(kw) or message()))
+
+        class Stream:
+            def __enter__(self):
+                return NS(get_final_message=message)
+
+            def __exit__(self, *exc):
+                return False
+
+        client = NS(messages=NS(stream=lambda **kw: sent.append(kw) or Stream()))
         a = bench_providers.ClaudeProvider(client=client).ask(OPUS, ROW, PNG)
         self.assertEqual((a.status, len(sent), sent[0]["model"]), ("ok", 1, "claude-opus-5-5"))
+        self.assertEqual(sent[0]["max_tokens"], bench_providers.MAX_TOKENS)
 
 
 class BatchTests(unittest.TestCase):

@@ -22,7 +22,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_photos  # noqa: E402
 
 PROMPT_VERSION = 1
-MAX_TOKENS = 16000
+# Room for max effort: at 16,000, 5% to 7% of max-effort answers were cut off
+# mid-thought and counted as wrong. An answer cut off under a lower limit is
+# asked again (bench_answers.needs_asking_again).
+MAX_TOKENS = 64000
 # The Message Batches API takes at most 256 MB per batch; stay well under.
 MAX_BATCH_BYTES = 200_000_000
 DEFAULT_SETTINGS = {"claude": {"effort": "medium"}}
@@ -187,7 +190,10 @@ class ClaudeProvider:
         return Answer(status, data["scientific_name"], confidence, tokens_in, tokens_out)
 
     def ask(self, config, row, image):
-        return self.answer_from_message(self._client().messages.create(**self.request_params(config, row, image)))
+        # Streamed: the SDK refuses a non-streaming call with a limit this
+        # large, since it could outlast the HTTP timeout. Batches need neither.
+        with self._client().messages.stream(**self.request_params(config, row, image)) as stream:
+            return self.answer_from_message(stream.get_final_message())
 
     def submit_batches(self, config, items, limit=MAX_BATCH_BYTES, on_submitted=None):
         """Submits `(custom_id, row, image)` items (any iterable, read once)
