@@ -2,14 +2,16 @@
 // list of images, for the accuracy scorer (score.py).
 //
 //   species_vision --manifest M --detector D [--detector D2] --classifier C
-//                  --crop-fit F [--detector-boxes] < paths
+//                  --crop-fit F [--detector-boxes] [--people P] < paths
 //
 // The manifest is a pack's: format 2 lists one or two detectors, each with
 // its format; format 1 has one detector block, the fish detector, read as
 // the app reads it. Pass one --detector per detector, in the manifest's
 // order. --detector-boxes
 // adds each detector's own boxes and the merged boxes, before cropping, to
-// every result.
+// every result. --people sends the manifest's peopleDetector block with
+// its model at P (a copy, like the others), and every result then carries
+// the diver boxes the app reads (`people`) and any `peopleFailure`.
 //
 // Reads one image path per line on stdin and writes one JSON line per image
 // on stdout. The pipeline compiles a model package once and deletes it, so
@@ -17,7 +19,7 @@
 import Foundation
 
 let usage = "usage: species_vision --manifest M --detector D [--detector D2] --classifier C " +
-  "--crop-fit padSquare|centreCrop [--detector-boxes]"
+  "--crop-fit padSquare|centreCrop [--detector-boxes] [--people P]"
 
 func fail(_ message: String) -> Never {
   FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -72,9 +74,16 @@ guard detectorPaths.count == detectorBlocks.count else {
 }
 let withDetectorBoxes = CommandLine.arguments.contains("--detector-boxes")
 
+var peopleBlock: [String: Any]? = nil
+if let path = values("--people").first {
+  guard let block = manifest["peopleDetector"] as? [String: Any] else {
+    fail("--people needs a manifest with a peopleDetector block")
+  }
+  peopleBlock = block.merging(["path": path]) { _, given in given }
+}
 let settings: VisionModelSettings
 do {
-  settings = try VisionModelSettings([
+  var sent: [String: Any] = [
     "detectors": zip(detectorBlocks, detectorPaths).map { block, path -> [String: Any] in
       [
         "path": path, "format": block["format"] as Any, "inputSize": block["inputSize"] as Any,
@@ -92,7 +101,10 @@ do {
     "embeddingSize": classifier["embeddingSize"] as Any,
     "cropThumbnailSize": manifest["cropThumbnailSize"] as Any,
     "cropFit": option("--crop-fit"),
-  ])
+  ]
+  if let block = peopleBlock { sent["peopleDetector"] = block }
+  settings = try VisionModelSettings(sent)
+  if let problem = settings.peopleProblem { fail("people: \(problem)") }
 } catch let error as VisionError {
   fail(error.message)
 } catch {
@@ -141,6 +153,8 @@ while let line = readLine() {
     ]
     if let perDetector = result["detectorBoxes"] { line["detectorBoxes"] = perDetector }
     if let merged = result["mergedBoxes"] { line["mergedBoxes"] = merged }
+    if let people = result["people"] { line["people"] = people }
+    if let failure = result["peopleFailure"] { line["peopleFailure"] = failure }
     emit(line)
   } catch let error as VisionError {
     emit(["path": path, "error": error.message])
