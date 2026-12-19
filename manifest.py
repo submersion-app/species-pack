@@ -495,6 +495,27 @@ def add_names(published, names_entry, credits):
     return out
 
 
+PEOPLE_FILE = "detector-people"
+
+
+def add_people(published, block, files, credit):
+    """`published` (a manifest as JSON) with the diver detector: its
+    `peopleDetector` block, its model for each engine, and its credit. Every
+    other key and file stays as published. Raises ValueError when the
+    manifest already has a diver detector, or a file is not the block's
+    model."""
+    if "peopleDetector" in published:
+        raise ValueError("the manifest already has a peopleDetector block")
+    wanted = {model_zip(block.get("file", PEOPLE_FILE), engine) for engine in ("coreml", "onnx")}
+    if {f["name"] for f in files} != wanted or len(files) != len(wanted):
+        raise ValueError(f"files must be {sorted(wanted)}")
+    out = copy.deepcopy(published)
+    out["peopleDetector"] = dict(block)
+    out["files"] = [*out["files"], *(dict(f) for f in files)]
+    out["credits"] = [*out.get("credits", []), dict(credit)]
+    return out
+
+
 def build_manifest(
     *,
     pack_version,
