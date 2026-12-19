@@ -60,6 +60,12 @@ then the cap) for each `suppressIoU` in 0.5, 0.6 and 0.7 and each score from
 the public set are real; `suppressIoU` is the one finding the most divers
 there.
 
+The tighter settings are replayed from the labelling run's boxes, which
+were already suppressed at 0.7. In principle a box that removed another at
+0.7 can itself be removed at 0.5, bringing the other back, so the replay was
+checked against the vision tool run directly at 0.35 with 0.5 and at 0.36
+with 0.6: the same boxes, with the same scores, on all 566 images.
+
 | `suppressIoU` | Bar | Marks | Real | Divers found |
 | --- | --- | --- | --- | --- |
 | 0.5 | 0.35 | 652 | 590 | 590 of 692 |
