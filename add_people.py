@@ -47,6 +47,13 @@ def main(argv=None):
     parser.add_argument("--block", required=True, help="the peopleDetector block, as JSON")
     parser.add_argument("--out", required=True, help="where the two zips and manifest.json are written")
     args = parser.parse_args(argv)
+    with open(args.block, encoding="utf-8") as fh:
+        block = json.load(fh)
+    # people_models.py writes each size's models to a folder named for it;
+    # a block for one size on another size's model fails every image.
+    if os.path.basename(os.path.normpath(args.models)) != str(block.get("inputSize")):
+        print(f"error: {args.models} is not the models for inputSize {block.get('inputSize')}", file=sys.stderr)
+        return 1
     if _sha256(args.manifest) != BASE_MANIFEST_SHA256:
         print(f"error: {args.manifest} is not the published {BASE_VERSION} manifest", file=sys.stderr)
         return 1
@@ -55,8 +62,6 @@ def main(argv=None):
 
     with open(args.manifest, encoding="utf-8") as fh:
         published = json.load(fh)
-    with open(args.block, encoding="utf-8") as fh:
-        block = json.load(fh)
     missing = [k for k in BLOCK_KEYS if k not in block]
     if missing:
         print(f"error: the block lacks {missing}", file=sys.stderr)

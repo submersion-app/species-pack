@@ -52,6 +52,23 @@ class ReadPeopleTests(unittest.TestCase):
         self.assertAlmostEqual(got[0]["w"], 0.15)
 
 
+class ReadTests(unittest.TestCase):
+    def _write(self, lines):
+        import json
+        import tempfile
+
+        fd, path = tempfile.mkstemp(suffix=".jsonl")
+        with os.fdopen(fd, "w") as fh:
+            fh.write("\n".join(json.dumps(line) for line in lines) + "\n")
+        return path
+
+    def test_a_failed_line_is_read_by_one_side_only(self):
+        reference = people_engines._read(self._write([{"path": "p", "people": []}]))
+        for failed in ({"path": "p", "error": "x"}, {"path": "p", "peopleFailure": "x", "people": []}, {"path": "p"}):
+            engine = people_engines._read(self._write([failed]))
+            self.assertEqual(people_engines.compare(reference, engine).photos_differing, 1)
+
+
 class CompareTests(unittest.TestCase):
     def test_same_boxes_match(self):
         c = people_engines.compare({"p": [_b(0.8)]}, {"p": [_b(0.79)]})

@@ -47,11 +47,11 @@ def _kept(rows, score, iou, max_boxes=NO_CAP):
     return boxes.merge([above], iou_threshold=iou, max_boxes=max_boxes)
 
 
-def counts(labelled, misses, score, iou):
+def counts(labelled, misses, score, iou, max_boxes=NO_CAP):
     marks = real = people = 0
     for image in set(labelled) | set(misses):
         rows = labelled.get(image, [])
-        kept = _kept(rows, score, iou)
+        kept = _kept(rows, score, iou, max_boxes)
         marks += len(kept)
         real += sum(r["label"] == "diver" for r in kept)
         people += sum(r["label"] == "diver" for r in rows) + misses.get(image, 0)
@@ -115,10 +115,12 @@ def _interval(part, whole):
     return f"{_share(part, whole):.1%} ({low:.1%} to {high:.1%})"
 
 
-def report(choice, curves, excluded_, strays_=None):
+def report(choice, curves, excluded_, strays_=None, capped=None):
     """Markdown: the chosen numbers, each part's real and found shares at
-    them with 95% Wilson intervals, the curve around the bar, the stray
-    marks by kind and how many images were left out."""
+    them with 95% Wilson intervals (from `capped`, each part's Counts with
+    the chosen cap applied, when given), the curve around the bar, the
+    stray marks by kind and how many images were left out (None: not
+    counted)."""
     lines = [
         f"Chosen: scoreThreshold {choice.score:.2f}, suppressIoU {choice.iou}, maxBoxes {choice.max_boxes}.",
         "",
@@ -126,7 +128,7 @@ def report(choice, curves, excluded_, strays_=None):
         "| --- | --- | --- | --- |",
     ]
     for part, c_ in curves.items():
-        c = c_[(choice.iou, choice.score)]
+        c = (capped or {}).get(part) or c_[(choice.iou, choice.score)]
         lines.append(f"| {part} | {c.marks} | {_interval(c.real, c.marks)} | {_interval(c.found, c.people)} |")
     first = next(iter(curves.values()))
     lines += ["", f"Around the bar, suppressIoU {choice.iou}:", "", "| Score | Marks | Real | Found |", "| --- | --- | --- | --- |"]
@@ -136,8 +138,11 @@ def report(choice, curves, excluded_, strays_=None):
             lines.append(f"| {s:.2f} | {c.marks} | {_share(c.real, c.marks):.1%} | {_share(c.found, c.people):.1%} |")
     if strays_ is not None:
         lines += ["", "Stray marks left at the bar: " + ", ".join(f"{k} {v}" for k, v in strays_.items()) + "."]
-    n = len(excluded_)
-    lines += ["", f"Left out: {n} image{'' if n == 1 else 's'} the tool could not read or whose diver model failed."]
+    if excluded_ is None:
+        lines += ["", "Left out: not counted (give the vision tool's results with --results)."]
+    else:
+        n = len(excluded_)
+        lines += ["", f"Left out: {n} image{'' if n == 1 else 's'} the tool could not read or whose diver model failed."]
     return "\n".join(lines) + "\n"
 
 
@@ -169,6 +174,14 @@ def own_report(counts, flags):
     return "\n".join(lines) + "\n"
 
 
+def _left_out(results_path):
+    """The images a results file leaves out, or None without one."""
+    if not results_path:
+        return None
+    with open(results_path, encoding="utf-8") as fh:
+        return excluded([json.loads(line) for line in fh if line.strip()])
+
+
 def _parts(labelled, misses):
     """The public set split into photos (.jpg) and video frames (.png)."""
     def part(suffix):
@@ -185,34 +198,45 @@ def main(argv=None):
     parser.add_argument("--labels", required=True)
     parser.add_argument("--misses", required=True)
     parser.add_argument("--results", help="the vision tool's JSON lines, to count the images left out")
-    parser.add_argument("--choose", action="store_true")
+    parser.add_argument("--choose", action="store_true", help="choose the numbers and report at them; without it, print each suppressIoU's bar")
     parser.add_argument("--report")
     parser.add_argument("--own", nargs=2, metavar=("LABELS", "MISSES"), help="the maintainer's frames, reported as totals at the chosen numbers")
+    parser.add_argument("--own-results", help="the vision tool's JSON lines for the maintainer's frames")
     args = parser.parse_args(argv)
     labelled = people_labels.read_labels(args.labels)
     misses = people_labels.read_misses(args.misses)
-    left_out = []
-    if args.results:
-        with open(args.results, encoding="utf-8") as fh:
-            left_out = excluded([json.loads(line) for line in fh if line.strip()])
+    left_out = _left_out(args.results)
     curves = {"public": curve(labelled, misses)}
-    for name, (lab, mis) in _parts(labelled, misses).items():
-        curves[name] = curve(lab, mis)
+    parts = {"public": (labelled, misses), **_parts(labelled, misses)}
+    for name, (lab, mis) in parts.items():
+        if name != "public":
+            curves[name] = curve(lab, mis)
+    if not args.choose:
+        for iou in IOUS:
+            s = bar_at(curves["public"], iou)
+            print(f"suppressIoU {iou}: " + (f"bar {s:.2f}, {curves['public'][(iou, s)]}" if s is not None else "no bar"))
+        return 0
     try:
         choice = choose(curves["public"], labelled)
     except NoBar as e:
         print(f"NoBar: {e}")
         return 1
-    text = report(choice, curves, left_out, strays(labelled, choice.score, choice.iou))
+    capped = {n: counts(lab, mis, choice.score, choice.iou, choice.max_boxes) for n, (lab, mis) in parts.items()}
+    text = report(choice, curves, left_out, strays(labelled, choice.score, choice.iou), capped)
     print(text)
     if args.report:
         with open(args.report, "w", encoding="utf-8") as fh:
             fh.write(text)
     c = curves["public"][(choice.iou, choice.score)]
     if args.own:
-        own = counts(people_labels.read_labels(args.own[0]), people_labels.read_misses(args.own[1]), choice.score, choice.iou)
+        own = counts(
+            people_labels.read_labels(args.own[0]), people_labels.read_misses(args.own[1]),
+            choice.score, choice.iou, choice.max_boxes,
+        )
         flags = own_flags(own, c)
+        own_left = _left_out(args.own_results)
         print("Maintainer's frames:\n" + own_report(own, flags))
+        print("Left out of the maintainer's frames: " + ("not counted" if own_left is None else str(len(own_left))) + ".")
         if flags:
             print("WARNING: an escalation rule fires; take both results to the maintainer")
     if _share(c.found, c.people) < 0.70:

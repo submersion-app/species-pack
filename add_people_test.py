@@ -29,7 +29,7 @@ PUBLISHED = {
     "files": [{"name": "detector.coreml.zip", "engine": "coreml", "size": 1, "sha256": "a"}],
     "credits": [{"name": "RF-DETR", "licence": "Apache-2.0", "text": "Roboflow."}],
 }
-BLOCK = {"id": "rfdetr-nano-coco-person-384-20261218", "format": "rfdetr", "file": "detector-people"}
+BLOCK = {"id": "rfdetr-nano-coco-person-384-20261218", "format": "rfdetr", "file": "detector-people", "suppressIoU": 0.5}
 CORE = {"name": "detector-people.coreml.zip", "engine": "coreml", "size": 2, "sha256": "b"}
 ONNX = {"name": "detector-people.onnx.zip", "engine": "onnx", "size": 3, "sha256": "c"}
 CREDIT = add_people.CREDIT
@@ -70,9 +70,36 @@ class AddPeopleTests(unittest.TestCase):
         self.assertEqual((CREDIT["name"], CREDIT["licence"]), ("RF-DETR Nano (COCO)", "Apache-2.0"))
 
 
+class BlockTests(unittest.TestCase):
+    def test_refuses_a_model_name_already_in_the_pack(self):
+        clash = {**BLOCK, "file": "detector"}
+        core = {**CORE, "name": "detector.coreml.zip"}
+        onnx = {**ONNX, "name": "detector.onnx.zip"}
+        with self.assertRaises(ValueError):
+            manifest.add_people(PUBLISHED, clash, [core, onnx], CREDIT)
+
+    def test_refuses_values_the_app_cannot_read(self):
+        for bad in ({"format": "yolo"}, {"suppressIoU": 0}, {"suppressIoU": 1.5}):
+            with self.assertRaises(ValueError):
+                manifest.add_people(PUBLISHED, {**BLOCK, "suppressIoU": 0.5, **bad}, [CORE, ONNX], CREDIT)
+
+
 class MainTests(unittest.TestCase):
+    def test_refuses_models_converted_for_another_input_size(self):
+        import json
+
+        models = os.path.join(tempfile.mkdtemp(), "576")
+        os.makedirs(models)
+        block = _write(json.dumps({"inputSize": 384}).encode())
+        self.assertEqual(add_people.main(["--manifest", _write(b"{}"), "--models", models, "--block", block, "--out", "z"]), 1)
+
     def test_refuses_a_manifest_that_is_not_the_base(self):
-        self.assertEqual(add_people.main(["--manifest", _write(b"{}"), "--models", "x", "--block", "y", "--out", "z"]), 1)
+        import json
+
+        models = os.path.join(tempfile.mkdtemp(), "384")
+        os.makedirs(models)
+        block = _write(json.dumps({"inputSize": 384}).encode())
+        self.assertEqual(add_people.main(["--manifest", _write(b"{}"), "--models", models, "--block", block, "--out", "z"]), 1)
 
 
 if __name__ == "__main__":

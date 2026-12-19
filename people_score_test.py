@@ -68,6 +68,10 @@ class CountsTests(unittest.TestCase):
         c = people_score.counts(FIX, {}, 0.1, 0.8)
         self.assertEqual((c.marks, c.real), (3, 1))
 
+    def test_the_cap_applies_after_suppression(self):
+        c = people_score.counts(FIX, {}, 0.1, 0.8, max_boxes=1)
+        self.assertEqual((c.marks, c.real), (1, 1))
+
     def test_misses_count_at_every_bar(self):
         c = people_score.counts(FIX, {"a.jpg": 2}, 0.95, 0.7)
         self.assertEqual(c.people, 3)
@@ -111,6 +115,10 @@ class ExcludedTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_left_out_is_not_counted_without_results(self):
+        text = people_score.report(people_score.Choice(0.42, 0.7, 12), {"public": CURVE_FIX}, None)
+        self.assertIn("not counted", text)
+
     def test_report_states_the_choice_and_exclusions(self):
         choice = people_score.Choice(0.42, 0.7, 12)
         text = people_score.report(choice, {"public": CURVE_FIX}, ["x.jpg"], {"duplicate": 2, "gear": 1, "other": 3})

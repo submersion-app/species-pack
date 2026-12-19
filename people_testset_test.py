@@ -59,6 +59,13 @@ class CommonsEntryTests(unittest.TestCase):
         )
         self.assertEqual(e["author"], "A. Diver")
 
+    def test_an_attribution_licence_with_no_author_is_dropped(self):
+        for artist in ("", "No machine-readable author provided. X assumed."):
+            for licence in ("CC BY 4.0", "CC BY-SA 3.0"):
+                self.assertIsNone(
+                    people_testset.commons_entry(_page(licence=licence, mime="image/jpeg", artist=artist), ("image/jpeg",))
+                )
+
     def test_an_unknown_author_is_named_so(self):
         e = people_testset.commons_entry(_page(licence="CC0", mime="image/jpeg", artist=""), ("image/jpeg",))
         self.assertEqual(e["author"], "Unknown author")
@@ -75,6 +82,7 @@ class TimesTests(unittest.TestCase):
     def test_short_or_unreadable_video_gives_no_times(self):
         self.assertEqual(people_testset.frame_times(None, 2.0, 10), [])
         self.assertEqual(people_testset.frame_times(0.0, 2.0, 10), [])
+        self.assertEqual(people_testset.frame_times(1.5, 2.0, 10), [])
         self.assertEqual(people_testset.frame_times(float("nan"), 2.0, 10), [])
         self.assertEqual(people_testset.own_times(None, 5), [])
         self.assertEqual(people_testset.own_times(0.0, 5), [])

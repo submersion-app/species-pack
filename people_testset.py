@@ -42,6 +42,12 @@ def commons_entry(page, kinds):
     if licence is None or info.get("mime") not in kinds or not info.get("url"):
         return None
     author = " ".join(re.sub(r"<[^>]+>", " ", (meta.get("Artist") or {}).get("value", "")).split())
+    if author.lower().startswith("no machine-readable author"):
+        author = ""
+    # CC BY and CC BY-SA oblige a credit to the author: without one the file
+    # cannot be credited as its licence asks.
+    if not author and licence in ("cc-by", "cc-by-sa"):
+        return None
     return {
         "id": str(page["pageid"]),
         "title": page["title"],
@@ -59,9 +65,9 @@ def _readable(duration_s):
 
 def frame_times(duration_s, step, cap):
     """A frame every `step` seconds from the start while before the end;
-    when that is more than `cap`, `cap` of them evenly spread. None for an
-    unreadable duration gives none."""
-    if not _readable(duration_s):
+    when that is more than `cap`, `cap` of them evenly spread. An unreadable
+    duration, or a clip shorter than one step, gives none."""
+    if not _readable(duration_s) or duration_s < step:
         return []
     times = [i * step for i in range(int(math.ceil(duration_s / step))) if i * step < duration_s]
     if len(times) <= cap:

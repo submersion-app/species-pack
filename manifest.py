@@ -506,9 +506,17 @@ def add_people(published, block, files, credit):
     model."""
     if "peopleDetector" in published:
         raise ValueError("the manifest already has a peopleDetector block")
+    if block.get("format") != "rfdetr":
+        raise ValueError("the people detector's format must be rfdetr")
+    iou = block.get("suppressIoU")
+    if not isinstance(iou, (int, float)) or not 0 < iou <= 1:
+        raise ValueError("suppressIoU must be above 0 and at most 1")
     wanted = {model_zip(block.get("file", PEOPLE_FILE), engine) for engine in ("coreml", "onnx")}
     if {f["name"] for f in files} != wanted or len(files) != len(wanted):
         raise ValueError(f"files must be {sorted(wanted)}")
+    taken = wanted & {f["name"] for f in published.get("files", [])}
+    if taken:
+        raise ValueError(f"the pack already has {sorted(taken)}")
     out = copy.deepcopy(published)
     out["peopleDetector"] = dict(block)
     out["files"] = [*out["files"], *(dict(f) for f in files)]

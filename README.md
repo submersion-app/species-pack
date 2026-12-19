@@ -47,11 +47,16 @@ two model files and the credit to a published manifest.
 
 ```bash
 .venv/bin/python -I people_models.py --work build/people_work --size 384
+.venv/bin/python -I fetch_people.py published --work build/people_work
+SUBMERSION_APP=../submersion vision_cli/build.sh build/people_work/species_vision
 .venv/bin/python -I fetch_people.py photos --work build/people_work
 .venv/bin/python -I fetch_people.py videos --work build/people_work
 .venv/bin/python -I fetch_people.py boxes --size 384 --set public --work build/people_work
 .venv/bin/python -I people_score.py --labels testdata/people/labels-384.csv \
     --misses testdata/people/misses.csv --choose
+.venv/bin/python -I add_people.py --manifest build/people_work/published/manifest.json \
+    --models build/people_work/models/384 --block testdata/people/block.json \
+    --out build/people_work/pack
 ```
 
 ## Running the pipeline

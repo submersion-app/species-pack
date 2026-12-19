@@ -136,7 +136,11 @@ def _read(path):
         for line in fh:
             if line.strip():
                 r = json.loads(line)
-                found[os.path.basename(r.get("path") or r.get("file"))] = r.get("people") or []
+                # A failed or unread image is not "nobody here": leaving it
+                # out makes compare() count it as read by one side only.
+                if "error" in r or "peopleFailure" in r or "people" not in r:
+                    continue
+                found[os.path.basename(r.get("path") or r.get("file"))] = r["people"] or []
     return found
 
 

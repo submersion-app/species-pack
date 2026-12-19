@@ -7,6 +7,7 @@ Each stage caches its results in --work and resumes:
     python -I fetch_people.py photos --work build/people_work
     python -I fetch_people.py videos --work build/people_work
     python -I fetch_people.py own --work build/people_work --folder FOLDER
+    python -I fetch_people.py published --work build/people_work
     python -I fetch_people.py boxes --size 384 --set public|own
     python -I fetch_people.py sheets --size 384 --set public|own
 
@@ -30,8 +31,10 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import add_people  # noqa: E402
 import app_repo  # noqa: E402
 import fetch_testset  # noqa: E402
+import manifest as pack_manifest  # noqa: E402
 import people_labels  # noqa: E402
 import people_testset as rules  # noqa: E402
 
@@ -225,7 +228,7 @@ def stage_videos(work):
         local = os.path.join(work, "video_download", ident)
         try:
             fetch_testset._download(source, local)
-        except Exception as e:  # noqa: BLE001 - one bad video never stops the fetch
+        except Exception as e:  # noqa: BLE001: one bad video never stops the fetch
             skipped.append((ident, f"download failed: {e}"))
             continue
         times = rules.frame_times(_duration(local), rules.FRAME_STEP_S, rules.MAX_FRAMES_PER_VIDEO)
@@ -254,7 +257,12 @@ def stage_own(work, folder):
     """Frames from the maintainer's videos, numbered with no source name.
     Their sources are listed only in the work folder; nothing from this
     stage reaches testdata/."""
+    import shutil
+
     out_dir = os.path.join(work, "own", "images")
+    # Frames are numbered from 0001 each run: an earlier, longer run's
+    # frames would otherwise be measured too.
+    shutil.rmtree(out_dir, ignore_errors=True)
     names = sorted(
         os.path.relpath(os.path.join(root, f), folder)
         for root, _, files in os.walk(folder)
@@ -343,6 +351,46 @@ def run_tool(work, manifest_path, size, images, out_path):
     return results
 
 
+RELEASES = "https://github.com/submersion-app/species-pack/releases/download"
+# The published models the vision tool runs beside the diver model.
+PUBLISHED_STEMS = ("detector", "detector-megalodon", "classifier")
+
+
+def stage_published(work):
+    """The published pack the measurement runs on: its manifest, checked
+    against the pin add_people.py measures for, and its Core ML models,
+    checked against the manifest and unpacked into `<work>/published`."""
+    folder = os.path.join(work, "published")
+    base = f"{RELEASES}/{add_people.BASE_VERSION}"
+    manifest_path = os.path.join(folder, "manifest.json")
+    fetch_testset._download(f"{base}/manifest.json", manifest_path)
+    if add_people._sha256(manifest_path) != add_people.BASE_MANIFEST_SHA256:
+        raise SystemExit(f"{manifest_path} is not the published {add_people.BASE_VERSION} manifest")
+    with open(manifest_path, encoding="utf-8") as fh:
+        published = json.load(fh)
+    for stem in PUBLISHED_STEMS:
+        name = pack_manifest.model_zip(stem, "coreml")
+        path = os.path.join(folder, name)
+        fetch_testset._download(f"{base}/{name}", path)
+        pack_manifest.check_file(published, name, path)
+        pack_manifest.unpack_model(folder, stem, os.path.join(folder, f"{stem}.coreml"))
+    print(f"published {add_people.BASE_VERSION} models in {folder}")
+
+
+def listed_images(names, ids):
+    """The image files among `names` whose id (the name less its suffix) is
+    in `ids`, sorted: leftovers from an earlier run are not measured."""
+    return sorted(n for n in names if not n.startswith(".") and os.path.splitext(n)[0] in ids)
+
+
+def check_no_people_failure(results):
+    """Stops when the diver model failed: the pipeline turns the model off
+    for every later image, so the label files would be partial."""
+    failed = [r["path"] for r in results if "peopleFailure" in r]
+    if failed:
+        raise SystemExit(f"the diver model failed on {len(failed)} images, first {failed[0]}; nothing written")
+
+
 def stage_boxes(work, which, size):
     base = os.path.join(work, "published", "manifest.json")
     with open(base, encoding="utf-8") as fh:
@@ -352,12 +400,19 @@ def stage_boxes(work, which, size):
     with open(manifest_path, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh)
     folder = os.path.join(_set_dir(work, which), "images")
-    images = sorted(os.path.join(os.path.abspath(folder), f) for f in os.listdir(folder) if not f.startswith("."))
+    names = os.listdir(folder)
+    if which == "public":
+        with open(PUBLIC_CSV, newline="", encoding="utf-8") as fh:
+            names = listed_images(names, {r["id"] for r in csv.DictReader(fh)})
+    else:
+        names = sorted(n for n in names if not n.startswith("."))
+    images = [os.path.join(os.path.abspath(folder), f) for f in names]
     out_path = os.path.join(_set_dir(work, which), f"boxes-{size}.jsonl")
     results = run_tool(work, manifest_path, size, images, out_path)
-    bad = [r["path"] for r in results if "error" in r or "peopleFailure" in r]
+    check_no_people_failure(results)
+    bad = [r["path"] for r in results if "error" in r]
     rows = people_labels.blank_rows([r for r in results if r["path"] not in bad])
-    print(f"{len(results)} images, {len(rows)} candidate boxes, {len(bad)} left out (error or diver model failure)")
+    print(f"{len(results)} images, {len(rows)} candidate boxes, {len(bad)} left out (the tool could not read them)")
     for path in bad:
         print(f"  left out: {os.path.basename(path)}")
     labels, misses = label_paths(work, which, size)
@@ -452,13 +507,15 @@ def _empty_sheets(folder, out_dir, misses_path, boxed, font, per_sheet=30, colum
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("photos", "videos", "own", "boxes", "sheets"))
+    parser.add_argument("stage", choices=("published", "photos", "videos", "own", "boxes", "sheets"))
     parser.add_argument("--work", default=DEFAULT_WORK)
     parser.add_argument("--folder")
     parser.add_argument("--size", type=int, default=384)
     parser.add_argument("--set", dest="which", choices=("public", "own"), default="public")
     args = parser.parse_args(argv)
-    if args.stage == "boxes":
+    if args.stage == "published":
+        stage_published(args.work)
+    elif args.stage == "boxes":
         stage_boxes(args.work, args.which, args.size)
     elif args.stage == "sheets":
         stage_sheets(args.work, args.which, args.size)
