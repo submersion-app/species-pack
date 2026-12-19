@@ -9,6 +9,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import zipfile
 
 # Format 2 (issue #4691): one or two detectors, each in its own format.
@@ -492,6 +493,78 @@ def add_names(published, names_entry, credits):
     out["files"] = [f for f in out["files"] if f["name"] != NAMES_FILE] + [dict(names_entry)]
     have = {c["name"] for c in out.get("credits", [])}
     out["credits"] = [*out.get("credits", []), *(dict(c) for c in credits if c["name"] not in have)]
+    return out
+
+
+PEOPLE_FILE = "detector-people"
+# The app's limits on the block (species_pack_manifest.dart and
+# species_pack_manifest_people.dart): a model stem names a folder, and the
+# diver model's input is at most this many pixels a side.
+_MODEL_STEM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+PEOPLE_MAX_INPUT_SIZE = 2048
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def check_people(published, block):
+    """Raises ValueError when `published` (a manifest as JSON) cannot take
+    `block` as its diver detector: it already has one, or the app would
+    refuse the block, which leaves the pack with no diver detector and only
+    a logged problem."""
+    if "peopleDetector" in published:
+        raise ValueError("the manifest already has a peopleDetector block")
+    ident = block.get("id")
+    if not isinstance(ident, str) or "+" in ident:
+        raise ValueError("the id must be text with no plus sign")
+    if block.get("format") != "rfdetr":
+        raise ValueError("the people detector's format must be rfdetr")
+    stem = block.get("file")
+    if not isinstance(stem, str) or not _MODEL_STEM.match(stem):
+        raise ValueError(f"the file {stem!r} is not a safe model name")
+    # The app compares model stems ignoring case.
+    others = {"classifier", *(str(d.get("file", "")).lower() for d in published.get("detectors", []))}
+    if stem.lower() in others:
+        raise ValueError(f"the file {stem} is another model's")
+    size = block.get("inputSize")
+    if not _whole(size) or not 0 < size <= PEOPLE_MAX_INPUT_SIZE:
+        raise ValueError(f"inputSize must be a whole number from 1 to {PEOPLE_MAX_INPUT_SIZE}")
+    for key in ("mean", "std"):
+        value = block.get(key)
+        if not isinstance(value, list) or len(value) != 3 or not all(_number(v) for v in value):
+            raise ValueError(f"{key} must be three numbers")
+    if not _number(block.get("scoreThreshold")):
+        raise ValueError("scoreThreshold must be a number")
+    if not _whole(block.get("maxBoxes")) or block["maxBoxes"] <= 0:
+        raise ValueError("maxBoxes must be a positive whole number")
+    if not _whole(block.get("classIndex")) or block["classIndex"] < 0:
+        raise ValueError("classIndex must be a whole number, not negative")
+    iou = block.get("suppressIoU")
+    if not _number(iou) or not 0 < iou <= 1:
+        raise ValueError("suppressIoU must be above 0 and at most 1")
+
+
+def add_people(published, block, files, credit):
+    """`published` (a manifest as JSON) with the diver detector: its
+    `peopleDetector` block, its model for each engine, and its credit. Every
+    other key and file stays as published. Raises ValueError for what
+    `check_people` refuses, or a file that is not the block's model."""
+    check_people(published, block)
+    wanted = {model_zip(block.get("file", PEOPLE_FILE), engine) for engine in ("coreml", "onnx")}
+    if {f["name"] for f in files} != wanted or len(files) != len(wanted):
+        raise ValueError(f"files must be {sorted(wanted)}")
+    taken = wanted & {f["name"] for f in published.get("files", [])}
+    if taken:
+        raise ValueError(f"the pack already has {sorted(taken)}")
+    out = copy.deepcopy(published)
+    out["peopleDetector"] = dict(block)
+    out["files"] = [*out["files"], *(dict(f) for f in files)]
+    out["credits"] = [*out.get("credits", []), dict(credit)]
     return out
 
 
