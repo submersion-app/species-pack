@@ -33,6 +33,27 @@ candidates outside the app's built-in catalogue, from GBIF and iNaturalist
 measured bars. `add_names.py` adds it to a published pack under the same
 version; a device that has the pack then downloads only that file.
 
+## The diver detector
+
+The pack can also carry a diver detector, which marks the people in a
+photo or video frame so the diver can name each one by hand (submersion
+issue #5887). It is the general-purpose RF-DETR Nano trained on COCO
+(Roboflow, Apache-2.0), of which only the person class is read, converted
+for both engines (`people_models.py`). Its numbers in the manifest's
+`peopleDetector` block come from a judged test set of openly licensed
+Commons photos and video frames; `testdata/people/report.md` has the
+measurement and how to rerun it, and `add_people.py` adds the block, the
+two model files and the credit to a published manifest.
+
+```bash
+.venv/bin/python -I people_models.py --work build/people_work --size 384
+.venv/bin/python -I fetch_people.py photos --work build/people_work
+.venv/bin/python -I fetch_people.py videos --work build/people_work
+.venv/bin/python -I fetch_people.py boxes --size 384 --set public --work build/people_work
+.venv/bin/python -I people_score.py --labels testdata/people/labels-384.csv \
+    --misses testdata/people/misses.csv --choose
+```
+
 ## Running the pipeline
 
 The pipeline builds the app's own `VisionPipeline.swift` into its vision
