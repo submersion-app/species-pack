@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Measures the diver detector against judged labels and chooses its
+numbers. Each image's boxes are read as the app reads them (score
+threshold, then suppression best first, then the cap) for each
+suppressIoU in IOUS and each score in SCORES, and counted:
+
+- marks: the boxes left;
+- real: those labelled diver (a duplicate suppression left is not real);
+- found: people with a real mark (each person has one diver box, so this
+  is the real marks);
+- people: every diver box at any score, plus the people no box covers.
+
+    people_score.py --labels L --misses M [--results R] [--choose] [--report OUT]
+
+Standard library only, so its test runs in CI without the model tooling.
+"""
+
+import argparse
+import json
+import os
+import sys
+from collections import namedtuple
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bars  # noqa: E402
+import boxes  # noqa: E402
+import people_labels  # noqa: E402
+
+TARGET = 0.90
+SCORES = tuple(round(i / 100, 2) for i in range(10, 96))
+IOUS = (0.5, 0.6, 0.7)
+# The suppressIoU slice 1 shipped with, which wins a tie.
+SHIPPED_IOU = 0.7
+NO_CAP = 300
+
+Counts = namedtuple("Counts", "marks real found people")
+Choice = namedtuple("Choice", "score iou max_boxes")
+
+
+class NoBar(Exception):
+    """No score reaches TARGET real marks at any suppressIoU."""
+
+
+def _kept(rows, score, iou, max_boxes=NO_CAP):
+    above = [r for r in rows if r["score"] >= score]
+    return boxes.merge([above], iou_threshold=iou, max_boxes=max_boxes)
+
+
+def counts(labelled, misses, score, iou):
+    marks = real = people = 0
+    for image in set(labelled) | set(misses):
+        rows = labelled.get(image, [])
+        kept = _kept(rows, score, iou)
+        marks += len(kept)
+        real += sum(r["label"] == "diver" for r in kept)
+        people += sum(r["label"] == "diver" for r in rows) + misses.get(image, 0)
+    return Counts(marks, real, real, people)
+
+
+def strays(labelled, score, iou):
+    """The marks left at a setting that are not divers, by label."""
+    left = [r["label"] for rows in labelled.values() for r in _kept(rows, score, iou)]
+    return {label: left.count(label) for label in people_labels.LABELS if label != "diver"}
+
+
+def curve(labelled, misses):
+    return {(iou, s): counts(labelled, misses, s, iou) for iou in IOUS for s in SCORES}
+
+
+def _share(part, whole):
+    return part / whole if whole else 0.0
+
+
+def bar_at(curve_, iou):
+    """The lowest score at which at least TARGET of the marks are real, or
+    None."""
+    for s in SCORES:
+        c = curve_[(iou, s)]
+        if c.marks and c.real / c.marks >= TARGET:
+            return s
+    return None
+
+
+def max_boxes_for(most):
+    """`most` rounded up to a multiple of 4, never below 12."""
+    return max(12, -(-most // 4) * 4)
+
+
+def choose(curve_, labelled):
+    """The bar, suppressIoU and cap by the spec's rules: at each suppressIoU
+    the lowest score with TARGET real marks; the suppressIoU finding the
+    most divers there (a tie to SHIPPED_IOU, then to the looser); the cap
+    from the most real divers in one image at that setting."""
+    options = []
+    for iou in IOUS:
+        s = bar_at(curve_, iou)
+        if s is not None:
+            options.append((curve_[(iou, s)].found, iou == SHIPPED_IOU, iou, s))
+    if not options:
+        raise NoBar(f"no score reaches {TARGET:.0%} real marks")
+    _, _, iou, score = max(options)
+    most = max((sum(r["label"] == "diver" for r in _kept(rows, score, iou)) for rows in labelled.values()), default=0)
+    return Choice(score, iou, max_boxes_for(most))
+
+
+def excluded(results):
+    """Images the tool could not read, or whose diver model failed: left out
+    of every count, never read as having nobody in them."""
+    return [r["path"] for r in results if "error" in r or "peopleFailure" in r]
+
+
+def _interval(part, whole):
+    low, high = bars.wilson(part, whole, bars.Z_TWO_SIDED)
+    return f"{_share(part, whole):.1%} ({low:.1%} to {high:.1%})"
+
+
+def report(choice, curves, excluded_, strays_=None):
+    """Markdown: the chosen numbers, each part's real and found shares at
+    them with 95% Wilson intervals, the curve around the bar, the stray
+    marks by kind and how many images were left out."""
+    lines = [
+        f"Chosen: scoreThreshold {choice.score:.2f}, suppressIoU {choice.iou}, maxBoxes {choice.max_boxes}.",
+        "",
+        "| Part | Marks | Real marks | Divers found |",
+        "| --- | --- | --- | --- |",
+    ]
+    for part, c_ in curves.items():
+        c = c_[(choice.iou, choice.score)]
+        lines.append(f"| {part} | {c.marks} | {_interval(c.real, c.marks)} | {_interval(c.found, c.people)} |")
+    first = next(iter(curves.values()))
+    lines += ["", f"Around the bar, suppressIoU {choice.iou}:", "", "| Score | Marks | Real | Found |", "| --- | --- | --- | --- |"]
+    for s in SCORES:
+        if abs(s - choice.score) <= 0.05 + 1e-9:
+            c = first[(choice.iou, s)]
+            lines.append(f"| {s:.2f} | {c.marks} | {_share(c.real, c.marks):.1%} | {_share(c.found, c.people):.1%} |")
+    if strays_ is not None:
+        lines += ["", "Stray marks left at the bar: " + ", ".join(f"{k} {v}" for k, v in strays_.items()) + "."]
+    n = len(excluded_)
+    lines += ["", f"Left out: {n} image{'' if n == 1 else 's'} the tool could not read or whose diver model failed."]
+    return "\n".join(lines) + "\n"
+
+
+def _parts(labelled, misses):
+    """The public set split into photos (.jpg) and video frames (.png)."""
+    def part(suffix):
+        return (
+            {k: v for k, v in labelled.items() if k.endswith(suffix)},
+            {k: v for k, v in misses.items() if k.endswith(suffix)},
+        )
+
+    return {"photos": part(".jpg"), "frames": part(".png")}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--labels", required=True)
+    parser.add_argument("--misses", required=True)
+    parser.add_argument("--results", help="the vision tool's JSON lines, to count the images left out")
+    parser.add_argument("--choose", action="store_true")
+    parser.add_argument("--report")
+    args = parser.parse_args(argv)
+    labelled = people_labels.read_labels(args.labels)
+    misses = people_labels.read_misses(args.misses)
+    left_out = []
+    if args.results:
+        with open(args.results, encoding="utf-8") as fh:
+            left_out = excluded([json.loads(line) for line in fh if line.strip()])
+    curves = {"public": curve(labelled, misses)}
+    for name, (lab, mis) in _parts(labelled, misses).items():
+        curves[name] = curve(lab, mis)
+    try:
+        choice = choose(curves["public"], labelled)
+    except NoBar as e:
+        print(f"NoBar: {e}")
+        return 1
+    text = report(choice, curves, left_out, strays(labelled, choice.score, choice.iou))
+    print(text)
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    c = curves["public"][(choice.iou, choice.score)]
+    if _share(c.found, c.people) < 0.70:
+        print("WARNING: the bar finds fewer than 7 in 10 divers; take this to the maintainer")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
