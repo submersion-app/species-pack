@@ -25,11 +25,22 @@ add_people = _load("add_people")
 PUBLISHED = {
     "formatVersion": 2,
     "packVersion": "2026.11.20.0513",
-    "detectors": [{"id": "cfd"}],
+    "detectors": [{"id": "cfd", "file": "detector"}, {"id": "meg", "file": "detector-megalodon"}],
     "files": [{"name": "detector.coreml.zip", "engine": "coreml", "size": 1, "sha256": "a"}],
     "credits": [{"name": "RF-DETR", "licence": "Apache-2.0", "text": "Roboflow."}],
 }
-BLOCK = {"id": "rfdetr-nano-coco-person-384-20261218", "format": "rfdetr", "file": "detector-people", "suppressIoU": 0.5}
+BLOCK = {
+    "id": "rfdetr-nano-coco-person-384-20261218",
+    "format": "rfdetr",
+    "file": "detector-people",
+    "inputSize": 384,
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225],
+    "scoreThreshold": 0.35,
+    "maxBoxes": 12,
+    "classIndex": 1,
+    "suppressIoU": 0.5,
+}
 CORE = {"name": "detector-people.coreml.zip", "engine": "coreml", "size": 2, "sha256": "b"}
 ONNX = {"name": "detector-people.onnx.zip", "engine": "onnx", "size": 3, "sha256": "c"}
 CREDIT = add_people.CREDIT
@@ -78,10 +89,30 @@ class BlockTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manifest.add_people(PUBLISHED, clash, [core, onnx], CREDIT)
 
+    def test_refuses_a_file_the_app_reads_as_another_model(self):
+        for file in ("Detector", "DETECTOR-MEGALODON", "Classifier", "bad name", "-x"):
+            with self.assertRaises(ValueError, msg=file):
+                manifest.add_people(PUBLISHED, {**BLOCK, "file": file}, [
+                    {**CORE, "name": f"{file}.coreml.zip"}, {**ONNX, "name": f"{file}.onnx.zip"}], CREDIT)
+
+    def test_refuses_numbers_the_app_cannot_read(self):
+        for bad in ({"inputSize": 2049}, {"inputSize": 0}, {"maxBoxes": 0}, {"classIndex": -1},
+                    {"mean": [0.5, 0.5]}, {"scoreThreshold": "high"}, {"id": "a+b"}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                manifest.add_people(PUBLISHED, {**BLOCK, **bad}, [CORE, ONNX], CREDIT)
+
     def test_refuses_values_the_app_cannot_read(self):
         for bad in ({"format": "yolo"}, {"suppressIoU": 0}, {"suppressIoU": 1.5}):
             with self.assertRaises(ValueError):
                 manifest.add_people(PUBLISHED, {**BLOCK, "suppressIoU": 0.5, **bad}, [CORE, ONNX], CREDIT)
+
+
+class BuildTests(unittest.TestCase):
+    def test_a_bad_block_writes_nothing(self):
+        out = tempfile.mkdtemp()
+        with self.assertRaises(ValueError):
+            add_people.build(PUBLISHED, {**BLOCK, "suppressIoU": 0}, tempfile.mkdtemp(), out)
+        self.assertEqual(os.listdir(out), [])
 
 
 class MainTests(unittest.TestCase):

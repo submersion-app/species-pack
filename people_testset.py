@@ -32,6 +32,18 @@ def chosen(ids, n):
     return sorted(ids, key=lambda i: hashlib.sha256((SEED + i).encode()).hexdigest())[:n]
 
 
+# How Commons writes that a file's author is not known: its {{Unknown}}
+# template and the API's own placeholder. None of them can be credited.
+_UNKNOWN_AUTHORS = ("unknown", "unknown author", "author unknown")
+
+
+def _no_author(author):
+    """True when `author` names nobody, ignoring case and any "--from ..."
+    tail (such as "Unknown--from Library of Congress")."""
+    name = re.split(r"\s*-{2,}\s*", author.strip().lower())[0]
+    return name.startswith("no machine-readable author") or name in _UNKNOWN_AUTHORS
+
+
 def commons_entry(page, kinds):
     """A Commons API page (with imageinfo url, mime and extmetadata) as a
     test set entry, or None when its licence is not open, its mime is not
@@ -42,7 +54,7 @@ def commons_entry(page, kinds):
     if licence is None or info.get("mime") not in kinds or not info.get("url"):
         return None
     author = " ".join(re.sub(r"<[^>]+>", " ", (meta.get("Artist") or {}).get("value", "")).split())
-    if author.lower().startswith("no machine-readable author"):
+    if _no_author(author):
         author = ""
     # CC BY and CC BY-SA oblige a credit to the author: without one the file
     # cannot be credited as its licence asks.

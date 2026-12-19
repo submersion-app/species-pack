@@ -40,6 +40,34 @@ def _sha256(path):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+def build(published, block, models_dir, out):
+    """Writes the diver model's two zips and the manifest with them into
+    `out`, returning the zips' paths. The block is checked before anything
+    is written, so one the app would refuse leaves `out` as it was. Raises
+    ValueError."""
+    pack_manifest.check_people(published, block)
+    import models
+    import onnx_models
+
+    package = os.path.join(models_dir, "detector-people.mlpackage")
+    onnx_model = os.path.join(models_dir, "detector-people_onnx", onnx_models.MODEL_NAME)
+    for path in (package, onnx_model):
+        if not os.path.exists(path):
+            raise ValueError(f"no model at {path}")
+    os.makedirs(out, exist_ok=True)
+    stem = block["file"]
+    core_zip = models.zip_model(package, os.path.join(out, pack_manifest.model_zip(stem, "coreml")))
+    onnx_zip = onnx_models.zip_onnx(onnx_model, os.path.join(out, pack_manifest.model_zip(stem, "onnx")))
+    manifest = pack_manifest.add_people(
+        published,
+        block,
+        [pack_manifest.file_entry(core_zip, "coreml"), pack_manifest.file_entry(onnx_zip, "onnx")],
+        CREDIT,
+    )
+    pack_manifest.write_manifest(os.path.join(out, "manifest.json"), manifest)
+    return core_zip, onnx_zip
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--manifest", required=True, help=f"the published manifest.json of {BASE_VERSION}")
@@ -57,36 +85,17 @@ def main(argv=None):
     if _sha256(args.manifest) != BASE_MANIFEST_SHA256:
         print(f"error: {args.manifest} is not the published {BASE_VERSION} manifest", file=sys.stderr)
         return 1
-    import models
-    import onnx_models
-
     with open(args.manifest, encoding="utf-8") as fh:
         published = json.load(fh)
     missing = [k for k in BLOCK_KEYS if k not in block]
     if missing:
         print(f"error: the block lacks {missing}", file=sys.stderr)
         return 1
-    package = os.path.join(args.models, "detector-people.mlpackage")
-    onnx_model = os.path.join(args.models, "detector-people_onnx", onnx_models.MODEL_NAME)
-    for path in (package, onnx_model):
-        if not os.path.exists(path):
-            print(f"error: no model at {path}", file=sys.stderr)
-            return 1
-    os.makedirs(args.out, exist_ok=True)
-    stem = block["file"]
-    core_zip = models.zip_model(package, os.path.join(args.out, pack_manifest.model_zip(stem, "coreml")))
-    onnx_zip = onnx_models.zip_onnx(onnx_model, os.path.join(args.out, pack_manifest.model_zip(stem, "onnx")))
     try:
-        out = pack_manifest.add_people(
-            published,
-            block,
-            [pack_manifest.file_entry(core_zip, "coreml"), pack_manifest.file_entry(onnx_zip, "onnx")],
-            CREDIT,
-        )
+        core_zip, onnx_zip = build(published, block, args.models, args.out)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    pack_manifest.write_manifest(os.path.join(args.out, "manifest.json"), out)
     for path in (core_zip, onnx_zip):
         print(f"wrote {path}: {os.path.getsize(path) / 1e6:.1f} MB")
     print(f"wrote {os.path.join(args.out, 'manifest.json')} with peopleDetector {block['id']}")

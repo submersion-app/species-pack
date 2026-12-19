@@ -10,6 +10,13 @@ Each stage caches its results in --work and resumes:
     python -I fetch_people.py published --work build/people_work
     python -I fetch_people.py boxes --size 384 --set public|own
     python -I fetch_people.py sheets --size 384 --set public|own
+    python -I fetch_people.py measured --work build/people_work
+
+Once testdata/people/public.csv lists a kind, `photos` and `videos` fetch
+exactly what it lists (the measured set, which the committed labels
+describe) and leave it as it is; only without it do they draw a set from
+Commons and write it. `measured` prints the public images the measurement
+counts (public.csv less excluded.csv), the input to people_engines.py.
 
 `boxes` runs the vision tool (vision_cli/build.sh) with the diver model at a
 low bar and writes the candidate boxes and blank label files; `sheets` draws
@@ -41,6 +48,7 @@ import people_testset as rules  # noqa: E402
 DEFAULT_WORK = os.path.join(app_repo.BUILD, "people_work")
 TESTDATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "people")
 PUBLIC_CSV = os.path.join(TESTDATA, "public.csv")
+EXCLUDED_CSV = os.path.join(TESTDATA, "excluded.csv")
 
 PHOTO_CATEGORIES = ("Category:Underwater photographs of divers", "Category:Underwater divers")
 # Commons categories of videos of divers (December 2026): the diving
@@ -151,19 +159,69 @@ def _public_row(entry, kind, ident, frame_s=""):
     }
 
 
+def _public_rows(kind):
+    """The rows of one kind public.csv lists; none when it does not exist."""
+    if not os.path.exists(PUBLIC_CSV):
+        return []
+    with open(PUBLIC_CSV, newline="", encoding="utf-8") as fh:
+        return [r for r in csv.DictReader(fh) if r["kind"] == kind]
+
+
+def fetch_each(items, fetch):
+    """`fetch` called on each item, returning the items done and the
+    (item, error) pairs skipped: one deleted or unreachable file never
+    stops a stage."""
+    done, skipped = [], []
+    for item in items:
+        try:
+            fetch(item)
+        except Exception as e:  # noqa: BLE001: one bad file never stops the fetch
+            skipped.append((item, e))
+            continue
+        done.append(item)
+    return done, skipped
+
+
+def frames_by_video(rows):
+    """public.csv's frame rows as {video id: [(frame id, seconds), ...]}, in
+    time order. A frame's id is its video's id and its moment in ms."""
+    found = {}
+    for r in rows:
+        if r["kind"] == "frame":
+            found.setdefault(r["id"].rsplit("-", 1)[0], []).append((r["id"], float(r["frame_s"])))
+    return {ident: sorted(frames, key=lambda f: f[1]) for ident, frames in found.items()}
+
+
+def _report_missing(kind, skipped):
+    for item, why in skipped:
+        print(f"WARNING: {kind} {item} not fetched ({why}); the measurement lacks it")
+
+
 def stage_photos(work):
-    path = os.path.join(work, "photos.json")
-    chosen = fetch_testset._load(path, None)
-    if chosen is None:
-        found = _entries(PHOTO_CATEGORIES, "imageinfo", "url|extmetadata|mime", ("image/jpeg",), subcategories=True)
-        chosen = [found[i] for i in rules.chosen(list(found), rules.PHOTO_TARGET)]
-        fetch_testset._save(path, chosen)
-        print(f"{len(found)} openly licensed diver photos found, {len(chosen)} chosen")
-    for entry in chosen:
+    listed = _public_rows("photo")
+    if listed:
+        chosen = [{"id": r["id"], "file_url": r["file_url"]} for r in listed]
+    else:
+        path = os.path.join(work, "photos.json")
+        chosen = fetch_testset._load(path, None)
+        if chosen is None:
+            found = _entries(PHOTO_CATEGORIES, "imageinfo", "url|extmetadata|mime", ("image/jpeg",), subcategories=True)
+            chosen = [found[i] for i in rules.chosen(list(found), rules.PHOTO_TARGET)]
+            fetch_testset._save(path, chosen)
+            print(f"{len(found)} openly licensed diver photos found, {len(chosen)} chosen")
+
+    def fetch(entry):
         fetch_testset._download(entry["file_url"], os.path.join(work, "images", f"{entry['id']}.jpg"))
         time.sleep(0.2)
-    _write_public("photo", [_public_row(e, "photo", e["id"]) for e in chosen])
-    print(f"{len(chosen)} photos in {os.path.join(work, 'images')}")
+
+    done, skipped = fetch_each(chosen, fetch)
+    if listed:
+        _report_missing("photo", [(e["id"], why) for e, why in skipped])
+    else:
+        for entry, why in skipped:
+            print(f"skipped photo {entry['id']}: {why}")
+        _write_public("photo", [_public_row(e, "photo", e["id"]) for e in done])
+    print(f"{len(done)} photos in {os.path.join(work, 'images')}")
 
 
 def _duration(path):
@@ -208,7 +266,56 @@ def _video_source(entry):
     return None
 
 
+def _video_infos(ids):
+    """Each listed video's original, size and transcodes, read from Commons
+    by page id."""
+    infos = {}
+    for start in range(0, len(ids), 50):
+        page = _query(
+            {"action": "query", "pageids": "|".join(ids[start : start + 50]), "prop": "videoinfo",
+             "viprop": "url|size|derivatives"}
+        )
+        for p in (page.get("query") or {}).get("pages", {}).values():
+            info = (p.get("videoinfo") or [{}])[0]
+            if info.get("url"):
+                infos[str(p["pageid"])] = {
+                    "file_url": info["url"], "size": info.get("size") or 0, "derivatives": info.get("derivatives") or []
+                }
+        time.sleep(0.5)
+    return infos
+
+
+def _refetch_frames(work, listed):
+    """The frames public.csv lists, taken again at their moments."""
+    infos = _video_infos(sorted(listed))
+
+    def fetch(ident):
+        todo = [(f, t) for f, t in listed[ident] if not os.path.exists(os.path.join(work, "images", f"{f}.png"))]
+        if not todo:
+            return
+        source = _video_source(infos.get(ident, {}))
+        if source is None:
+            raise ValueError("gone from Commons, or too big with no transcode")
+        local = os.path.join(work, "video_download", ident)
+        fetch_testset._download(source, local)
+        try:
+            bad = [f for f, t in todo if not _frame(local, t, os.path.join(work, "images", f"{f}.png"))]
+        finally:
+            os.remove(local)
+        if bad:
+            raise ValueError(f"no frame written for {', '.join(bad)}")
+        time.sleep(0.2)
+
+    done, skipped = fetch_each(sorted(listed), fetch)
+    _report_missing("video", skipped)
+    print(f"{sum(len(listed[i]) for i in done)} frames from {len(done)} of {len(listed)} listed videos")
+
+
 def stage_videos(work):
+    listed = frames_by_video(_public_rows("frame"))
+    if listed:
+        _refetch_frames(work, listed)
+        return
     path = os.path.join(work, "videos.json")
     found = fetch_testset._load(path, None)
     if found is None:
@@ -259,7 +366,15 @@ def stage_own(work, folder):
     stage reaches testdata/."""
     import shutil
 
-    out_dir = os.path.join(work, "own", "images")
+    own = os.path.join(work, "own")
+    # Labels name frames by number, so new frames under old labels would be
+    # mislabelled without a word.
+    stale = sorted(
+        n for n in (os.listdir(own) if os.path.isdir(own) else []) if n.startswith(("labels-", "misses-"))
+    )
+    if stale:
+        raise SystemExit(f"{own} has {', '.join(stale)}, which label the frames this would replace; move them first")
+    out_dir = os.path.join(own, "images")
     # Frames are numbered from 0001 each run: an earlier, longer run's
     # frames would otherwise be measured too.
     shutil.rmtree(out_dir, ignore_errors=True)
@@ -377,10 +492,24 @@ def stage_published(work):
     print(f"published {add_people.BASE_VERSION} models in {folder}")
 
 
-def listed_images(names, ids):
+def listed_images(names, ids, excluded=frozenset()):
     """The image files among `names` whose id (the name less its suffix) is
-    in `ids`, sorted: leftovers from an earlier run are not measured."""
-    return sorted(n for n in names if not n.startswith(".") and os.path.splitext(n)[0] in ids)
+    in `ids`, less the files in `excluded`, sorted: leftovers from an
+    earlier run, and images left out of the measurement, are not measured."""
+    return sorted(
+        n for n in names if not n.startswith(".") and os.path.splitext(n)[0] in ids and n not in excluded
+    )
+
+
+def measured_images(work):
+    """The public images the measurement counts, as absolute paths:
+    public.csv's, less excluded.csv's."""
+    folder = os.path.abspath(os.path.join(work, "images"))
+    with open(PUBLIC_CSV, newline="", encoding="utf-8") as fh:
+        ids = {r["id"] for r in csv.DictReader(fh)}
+    with open(EXCLUDED_CSV, newline="", encoding="utf-8") as fh:
+        excluded = {r["image"] for r in csv.DictReader(fh)}
+    return [os.path.join(folder, n) for n in listed_images(os.listdir(folder), ids, excluded)]
 
 
 def check_no_people_failure(results):
@@ -399,14 +528,11 @@ def stage_boxes(work, which, size):
     manifest_path = os.path.join(work, f"labelling-{size}.json")
     with open(manifest_path, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh)
-    folder = os.path.join(_set_dir(work, which), "images")
-    names = os.listdir(folder)
     if which == "public":
-        with open(PUBLIC_CSV, newline="", encoding="utf-8") as fh:
-            names = listed_images(names, {r["id"] for r in csv.DictReader(fh)})
+        images = measured_images(work)
     else:
-        names = sorted(n for n in names if not n.startswith("."))
-    images = [os.path.join(os.path.abspath(folder), f) for f in names]
+        folder = os.path.abspath(os.path.join(work, "own", "images"))
+        images = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if not f.startswith(".")]
     out_path = os.path.join(_set_dir(work, which), f"boxes-{size}.jsonl")
     results = run_tool(work, manifest_path, size, images, out_path)
     check_no_people_failure(results)
@@ -507,7 +633,7 @@ def _empty_sheets(folder, out_dir, misses_path, boxed, font, per_sheet=30, colum
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("stage", choices=("published", "photos", "videos", "own", "boxes", "sheets"))
+    parser.add_argument("stage", choices=("published", "photos", "videos", "own", "boxes", "sheets", "measured"))
     parser.add_argument("--work", default=DEFAULT_WORK)
     parser.add_argument("--folder")
     parser.add_argument("--size", type=int, default=384)
@@ -515,6 +641,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.stage == "published":
         stage_published(args.work)
+    elif args.stage == "measured":
+        print("\n".join(measured_images(args.work)))
     elif args.stage == "boxes":
         stage_boxes(args.work, args.which, args.size)
     elif args.stage == "sheets":

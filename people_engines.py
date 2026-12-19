@@ -67,8 +67,16 @@ def predraw(paths, size, out_dir):
         image = Image.open(path)
         profile = image.info.get("icc_profile")
         if profile:
-            source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
-            image = ImageCms.profileToProfile(image.convert("RGB"), source, srgb, outputMode="RGB")
+            # The profile describes the pixels as stored (a CMYK or grey
+            # photo carries a CMYK or grey profile), so it is applied before
+            # any conversion. One that does not fit the image is ignored and
+            # the pixels are taken as sRGB: both engines get the same PNG.
+            mode = image.mode if image.mode in ("RGB", "CMYK", "L") else "RGB"
+            try:
+                source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+                image = ImageCms.profileToProfile(image.convert(mode), source, srgb, outputMode="RGB")
+            except (ImageCms.PyCMSError, OSError):
+                pass
         image = image.convert("RGB").resize((size, size), Image.BICUBIC)
         target = os.path.join(out_dir, os.path.splitext(os.path.basename(path))[0] + ".png")
         image.save(target)

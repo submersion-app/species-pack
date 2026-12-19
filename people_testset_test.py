@@ -66,6 +66,16 @@ class CommonsEntryTests(unittest.TestCase):
                     people_testset.commons_entry(_page(licence=licence, mime="image/jpeg", artist=artist), ("image/jpeg",))
                 )
 
+    def test_an_author_written_as_unknown_is_no_author(self):
+        for artist in ("Unknown author", "<span>Unknown</span> author", "author unknown", "Unknown",
+                       "Unknown--from Library of Congress", "UNKNOWN AUTHOR"):
+            self.assertIsNone(
+                people_testset.commons_entry(_page(licence="CC BY 4.0", mime="image/jpeg", artist=artist), ("image/jpeg",)),
+                artist,
+            )
+        kept = people_testset.commons_entry(_page(licence="Public domain", mime="image/jpeg", artist="Unknown author"), ("image/jpeg",))
+        self.assertEqual(kept["author"], "Unknown author")
+
     def test_an_unknown_author_is_named_so(self):
         e = people_testset.commons_entry(_page(licence="CC0", mime="image/jpeg", artist=""), ("image/jpeg",))
         self.assertEqual(e["author"], "Unknown author")

@@ -5,6 +5,7 @@ the app does, and comparing two engines' boxes."""
 import importlib.util
 import os
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -67,6 +68,18 @@ class ReadTests(unittest.TestCase):
         for failed in ({"path": "p", "error": "x"}, {"path": "p", "peopleFailure": "x", "people": []}, {"path": "p"}):
             engine = people_engines._read(self._write([failed]))
             self.assertEqual(people_engines.compare(reference, engine).photos_differing, 1)
+
+
+class PredrawTests(unittest.TestCase):
+    def test_an_image_whose_profile_is_not_rgb_is_drawn(self):
+        from PIL import Image, ImageCms
+
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "grey.jpg")
+        lab = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+        Image.new("L", (40, 30), 128).save(path, icc_profile=lab)
+        out = people_engines.predraw([path], 16, os.path.join(folder, "out"))
+        self.assertEqual(Image.open(out[0]).size, (16, 16))
 
 
 class CompareTests(unittest.TestCase):

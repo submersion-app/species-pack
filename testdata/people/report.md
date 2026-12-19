@@ -161,7 +161,10 @@ SUBMERSION_APP=../submersion vision_cli/build.sh build/people_work/species_visio
 
 `published` fetches the 2026.11.20.0513 manifest (checked against the pin in
 `add_people.py`) and its Core ML models, which the vision tool runs beside
-the diver model. `boxes` measures only the images `public.csv` credits.
+the diver model. `photos` and `videos` fetch exactly what `public.csv` lists
+and leave it as it is. `boxes` measures only the images it credits, less
+those in `excluded.csv`; `fetch_people.py measured` prints that list, the
+input to `people_engines.py predraw`.
 
 `boxes` writes fresh blank label files only when none exist; the committed
 labels are matched to boxes by image and box number, so a rerun on another
