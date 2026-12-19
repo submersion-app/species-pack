@@ -43,6 +43,10 @@ STD = (0.229, 0.224, 0.225)
 # The fish detector's limits (models._compare_detector).
 MAX_DRIFT = 0.05
 MIN_OVERLAP = 0.9
+# The original must find the diver at least this surely for the comparison
+# to be of a detection, not noise. Lower than the fish detector's 0.5: the
+# person class at 576 px scores the check photo's diver 0.48.
+MIN_REFERENCE_SCORE = 0.3
 
 
 def _fetch(url, path, sha256):
@@ -101,6 +105,14 @@ def compare_person(reference_scores, reference_box, scores, boxes, size):
     return drift, overlap
 
 
+def has_reference(person_scores_):
+    """Whether the original finds a person surely enough to compare with."""
+    import numpy as np
+
+    scores = np.asarray(person_scores_, dtype=np.float64)
+    return bool(scores.size) and float(scores.max()) >= MIN_REFERENCE_SCORE
+
+
 def check_person_drift(drift, overlap):
     # Written so NaN, which no comparison passes, fails the check.
     if not (drift <= MAX_DRIFT and overlap >= MIN_OVERLAP):
@@ -126,7 +138,7 @@ def _check(model, outputs_for, photo, size):
     reference = model.predict(image, threshold=0.0)
     is_person = np.asarray(reference.class_id) == PERSON_CLASS
     ref_scores = np.asarray(reference.confidence)[is_person]
-    if ref_scores.size == 0 or ref_scores.max() < 0.5:
+    if not has_reference(ref_scores):
         raise SystemExit(f"the original finds no person (class {PERSON_CLASS}) in the check photo; cannot compare")
     ref_box = np.asarray(reference.xyxy)[is_person][int(np.argmax(ref_scores))]
 

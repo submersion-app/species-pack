@@ -29,6 +29,15 @@ class PersonScoresTests(unittest.TestCase):
         np.testing.assert_allclose(got, 1 / (1 + np.exp([2.0, -1.0])))
 
 
+class ReferenceTests(unittest.TestCase):
+    def test_a_clear_person_below_the_fish_floor_still_counts(self):
+        self.assertTrue(people_models.has_reference(np.array([0.48, 0.3])))
+
+    def test_noise_alone_is_no_reference(self):
+        self.assertFalse(people_models.has_reference(np.array([0.29, 0.1])))
+        self.assertFalse(people_models.has_reference(np.array([])))
+
+
 class ComparePersonTests(unittest.TestCase):
     def test_identical_outputs_have_no_drift_and_full_overlap(self):
         scores = np.array([0.9, 0.2])
