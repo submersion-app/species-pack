@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Unit tests for people_engines.py: reading the diver model's outputs as
+the app does, and comparing two engines' boxes."""
+
+import importlib.util
+import os
+import sys
+import unittest
+
+import numpy as np
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _HERE)
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(_HERE, f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+people_engines = _load("people_engines")
+
+
+def _b(score, *, x=0.1, y=0.1, w=0.2, h=0.4):
+    return {"x": x, "y": y, "w": w, "h": h, "score": score}
+
+
+def _logit(p):
+    return float(np.log(p / (1 - p)))
+
+
+BLOCK = {"classIndex": 1, "scoreThreshold": 0.3, "suppressIoU": 0.7, "maxBoxes": 2}
+
+
+class ReadPeopleTests(unittest.TestCase):
+    def test_reads_the_person_class_not_the_best(self):
+        boxes = np.array([[[0.5, 0.5, 0.2, 0.2]]])
+        logits = np.array([[[_logit(0.9), _logit(0.4), 0.0]]])
+        got = people_engines.read_people(boxes, logits, BLOCK)
+        self.assertEqual(len(got), 1)
+        self.assertAlmostEqual(got[0]["score"], 0.4, places=5)
+
+    def test_threshold_clamp_suppression_and_cap(self):
+        boxes = np.array([[[0.05, 0.5, 0.2, 0.2], [0.06, 0.5, 0.2, 0.2], [0.7, 0.7, 0.1, 0.1], [0.3, 0.3, 0.1, 0.1], [0.5, 0.1, 0.1, 0.1]]])
+        scores = [0.9, 0.8, 0.7, 0.6, 0.2]
+        logits = np.array([[[0.0, _logit(s)] for s in scores]])
+        got = people_engines.read_people(boxes, logits, BLOCK)
+        self.assertEqual([round(b["score"], 2) for b in got], [0.9, 0.7])
+        self.assertAlmostEqual(got[0]["x"], 0.0)
+        self.assertAlmostEqual(got[0]["w"], 0.15)
+
+
+class CompareTests(unittest.TestCase):
+    def test_same_boxes_match(self):
+        c = people_engines.compare({"p": [_b(0.8)]}, {"p": [_b(0.79)]})
+        self.assertEqual((c.boxes, c.photos_differing), (1, 0))
+        self.assertAlmostEqual(c.max_score_diff, 0.01)
+
+    def test_a_missing_box_marks_the_photo(self):
+        self.assertEqual(people_engines.compare({"p": [_b(0.8)]}, {"p": []}).photos_differing, 1)
+
+    def test_a_photo_only_one_side_read_differs(self):
+        self.assertEqual(people_engines.compare({"p": [_b(0.8)]}, {}).photos_differing, 1)
+
+    def test_a_moved_box_differs(self):
+        self.assertEqual(people_engines.compare({"p": [_b(0.8)]}, {"p": [_b(0.8, x=0.2)]}).photos_differing, 1)
+
+    def test_a_box_on_the_threshold_edge_is_counted_apart(self):
+        c = people_engines.compare({"p": [_b(0.8), _b(0.31, x=0.6)]}, {"p": [_b(0.8)]}, threshold=0.3)
+        self.assertEqual((c.photos_differing, c.edge_boxes), (0, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
