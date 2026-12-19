@@ -121,8 +121,31 @@ and each model's training cutoff when known, are in
 ## Licence
 
 The code is under the GNU General Public License v3.0, as the app is. See
-[LICENSE](LICENSE). The models and data in each release keep their own terms,
-listed in that release's notes.
+[LICENSE](LICENSE).
+
+Each release holds two kinds of material:
+
+- **Models and data from others** keep their own terms, listed in that
+  release's notes and in the manifest's `credits`.
+- **What this project compiled** is under the
+  [Creative Commons Attribution-NonCommercial 4.0 International licence](https://creativecommons.org/licenses/by-nc/4.0/)
+  (CC BY-NC 4.0). That covers the confidence bars, naming levels and model
+  settings in `manifest.json`; the choice of candidate species, their
+  categories and catalogue links in `candidates.json`; the region grid in
+  `regions.bin`; the selection of names in `names.json`; and the photo index
+  in `training_photos.csv`. The trained naming rows in `text_embeddings.f16`
+  are CC BY-NC 4.0 as well, as their training photos' licences allow.
+
+CC BY-NC 4.0 applies only to this project's own contribution. The species
+names, occurrence counts and photo credits inside those files keep their
+sources' terms; GBIF's data, for one, stays reusable under CC0 and CC BY 4.0
+when taken from GBIF.
+
+Credit it as: "Submersion species pack, version <version>,
+https://github.com/submersion-app/species-pack, CC BY-NC 4.0."
+
+New packs carry this as the "Submersion species pack" entry in the manifest's
+`credits` (`build_pack.py`), so the app's credits screen shows it too.
 
 ## History
 

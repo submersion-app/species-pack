@@ -62,6 +62,22 @@ class CreditsTests(unittest.TestCase):
         self.assertIn("Species names", gbif["text"])
         self.assertIn("counts of where each species has been recorded", gbif["text"])
 
+    def test_every_pack_licenses_what_this_project_compiled_as_non_commercial(self):
+        for detector_set in manifest.DETECTOR_SETS:
+            credits = {c["name"]: c for c in build_pack.credits_for(detector_set)}
+            own = credits["Submersion species pack"]
+            self.assertEqual(own["licence"], "CC BY-NC 4.0")
+            self.assertIn("Not for commercial use", own["text"])
+            self.assertIn("keep their sources' terms", own["text"])
+            self.assertIn("https://github.com/submersion-app/species-pack", own["text"])
+
+    def test_the_project_credit_follows_gbif_whose_data_it_builds_on(self):
+        names = [c["name"] for c in build_pack.credits_for("both")]
+        self.assertEqual(
+            names.index("Submersion species pack"),
+            names.index("GBIF occurrence and taxonomy data") + 1,
+        )
+
     def test_every_pack_credits_its_name_sources(self):
         names = _load("names")
         credits = build_pack.credits_for("both")
