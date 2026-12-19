@@ -41,7 +41,7 @@ def commons_entry(page, kinds):
     licence = testset.commons_licence((meta.get("LicenseShortName") or {}).get("value", ""))
     if licence is None or info.get("mime") not in kinds or not info.get("url"):
         return None
-    author = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()
+    author = " ".join(re.sub(r"<[^>]+>", " ", (meta.get("Artist") or {}).get("value", "")).split())
     return {
         "id": str(page["pageid"]),
         "title": page["title"],

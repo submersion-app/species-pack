@@ -53,6 +53,12 @@ class CommonsEntryTests(unittest.TestCase):
         self.assertEqual((e["id"], e["author"], e["licence"]), ("7", "A. Diver", "cc-by"))
         self.assertEqual(e["page_url"], "https://commons.example/File:F.jpg")
 
+    def test_an_author_over_several_lines_is_one_line(self):
+        e = people_testset.commons_entry(
+            _page(licence="CC0", mime="image/jpeg", artist="<p>A.\n  Diver</p>\n"), ("image/jpeg",)
+        )
+        self.assertEqual(e["author"], "A. Diver")
+
     def test_an_unknown_author_is_named_so(self):
         e = people_testset.commons_entry(_page(licence="CC0", mime="image/jpeg", artist=""), ("image/jpeg",))
         self.assertEqual(e["author"], "Unknown author")
