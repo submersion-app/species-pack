@@ -182,6 +182,19 @@ def _left_out(results_path):
         return excluded([json.loads(line) for line in fh if line.strip()])
 
 
+def without(labelled, misses, left_out):
+    """The labels and misses less the images a results file left out
+    (`left_out`, paths, or None without one): a failed image is counted
+    nowhere, never as an image with nobody in it."""
+    if not left_out:
+        return labelled, misses
+    gone = {os.path.basename(p) for p in left_out}
+    return (
+        {k: v for k, v in labelled.items() if k not in gone},
+        {k: v for k, v in misses.items() if k not in gone},
+    )
+
+
 def _parts(labelled, misses):
     """The public set split into photos (.jpg) and video frames (.png)."""
     def part(suffix):
@@ -206,6 +219,7 @@ def main(argv=None):
     labelled = people_labels.read_labels(args.labels)
     misses = people_labels.read_misses(args.misses)
     left_out = _left_out(args.results)
+    labelled, misses = without(labelled, misses, left_out)
     curves = {"public": curve(labelled, misses)}
     parts = {"public": (labelled, misses), **_parts(labelled, misses)}
     for name, (lab, mis) in parts.items():
@@ -229,12 +243,12 @@ def main(argv=None):
             fh.write(text)
     c = curves["public"][(choice.iou, choice.score)]
     if args.own:
-        own = counts(
-            people_labels.read_labels(args.own[0]), people_labels.read_misses(args.own[1]),
-            choice.score, choice.iou, choice.max_boxes,
-        )
-        flags = own_flags(own, c)
         own_left = _left_out(args.own_results)
+        own_labels, own_misses = without(
+            people_labels.read_labels(args.own[0]), people_labels.read_misses(args.own[1]), own_left
+        )
+        own = counts(own_labels, own_misses, choice.score, choice.iou, choice.max_boxes)
+        flags = own_flags(own, c)
         print("Maintainer's frames:\n" + own_report(own, flags))
         print("Left out of the maintainer's frames: " + ("not counted" if own_left is None else str(len(own_left))) + ".")
         if flags:

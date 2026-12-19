@@ -112,11 +112,15 @@ def _rect(b):
 def compare(a, b, min_iou=0.9, threshold=None):
     """Two engines' boxes by photo, matched best score first at `min_iou`.
     A photo differs when a box has no match, unless that box's score is
-    within EDGE of `threshold`; a photo only one side read differs."""
+    within EDGE of `threshold`; a photo only one side read differs, and so
+    does one either side failed on (None), even when both did."""
     total, worst, edge, differing = 0, 0.0, 0, []
     for photo in sorted(set(a) | set(b)):
         if photo not in a or photo not in b:
             differing.append((photo, "read by one side only"))
+            continue
+        if a[photo] is None or b[photo] is None:
+            differing.append((photo, "failed"))
             continue
         left, right = list(a[photo]), list(b[photo])
         total += len(left)
@@ -144,11 +148,10 @@ def _read(path):
         for line in fh:
             if line.strip():
                 r = json.loads(line)
-                # A failed or unread image is not "nobody here": leaving it
-                # out makes compare() count it as read by one side only.
-                if "error" in r or "peopleFailure" in r or "people" not in r:
-                    continue
-                found[os.path.basename(r.get("path") or r.get("file"))] = r["people"] or []
+                # A failed or unread image is not "nobody here": it is kept
+                # as None, which compare() counts as differing.
+                failed = "error" in r or "peopleFailure" in r or "people" not in r
+                found[os.path.basename(r.get("path") or r.get("file"))] = None if failed else (r["people"] or [])
     return found
 
 

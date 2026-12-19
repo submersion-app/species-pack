@@ -110,6 +110,13 @@ class ExcludedTests(unittest.TestCase):
     def test_error_lines_are_excluded_not_empty(self):
         self.assertEqual(people_score.excluded([{"path": "a", "error": "x"}, {"path": "b", "people": []}]), ["a"])
 
+    def test_failed_images_leave_the_labels_and_misses(self):
+        labelled = {"a.jpg": [{"label": "diver", "score": 0.9}], "b.jpg": [{"label": "diver", "score": 0.9}]}
+        misses = {"a.jpg": 1, "b.jpg": 2}
+        lab, mis = people_score.without(labelled, misses, ["/w/images/a.jpg"])
+        self.assertEqual((list(lab), mis), (["b.jpg"], {"b.jpg": 2}))
+        self.assertEqual(people_score.without(labelled, misses, None), (labelled, misses))
+
     def test_a_failed_people_model_is_excluded_too(self):
         self.assertEqual(people_score.excluded([{"path": "c", "peopleFailure": "x", "detections": []}]), ["c"])
 

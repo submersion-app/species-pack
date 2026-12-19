@@ -72,6 +72,12 @@ class ReadTests(unittest.TestCase):
             engine = people_engines._read(self._write([failed]))
             self.assertEqual(people_engines.compare(reference, engine).photos_differing, 1)
 
+    def test_an_image_both_engines_failed_on_differs(self):
+        failed = self._write([{"path": "p", "error": "x"}, {"path": "q", "people": []}])
+        c = people_engines.compare(people_engines._read(failed), people_engines._read(failed))
+        self.assertEqual(c.photos_differing, 1)
+        self.assertEqual(c.differing[0][0], "p")
+
 
 @unittest.skipUnless(HAVE_PIL, "needs Pillow")
 class PredrawTests(unittest.TestCase):
