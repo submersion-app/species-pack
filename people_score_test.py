@@ -119,5 +119,26 @@ class ReportTests(unittest.TestCase):
         self.assertIn("gear", text)
 
 
+class OwnTests(unittest.TestCase):
+    def test_own_report_names_no_file(self):
+        text = people_score.own_report(people_score.Counts(40, 37, 30, 35), [])
+        self.assertNotIn(".png", text)
+        for suffix in (".mp4", ".mov", ".m4v"):
+            self.assertNotIn(suffix, text.lower())
+        self.assertNotIn("/", text.replace("n/a", ""))
+        self.assertIn("37", text)
+
+    def test_own_flags_fire_below_the_lines(self):
+        flags = people_score.own_flags(people_score.Counts(10, 8, 5, 10), people_score.Counts(100, 92, 80, 100))
+        self.assertEqual(len(flags), 2)
+
+    def test_no_flags_when_own_frames_hold_up(self):
+        self.assertEqual(people_score.own_flags(people_score.Counts(40, 37, 30, 35), people_score.Counts(100, 92, 80, 100)), [])
+
+    def test_low_finding_is_no_flag_when_the_public_set_finds_no_more(self):
+        flags = people_score.own_flags(people_score.Counts(10, 10, 5, 10), people_score.Counts(100, 92, 40, 100))
+        self.assertEqual(flags, [])
+
+
 if __name__ == "__main__":
     unittest.main()

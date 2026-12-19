@@ -141,6 +141,34 @@ def report(choice, curves, excluded_, strays_=None):
     return "\n".join(lines) + "\n"
 
 
+# Escalation lines for the maintainer's frames (spec section 4).
+OWN_MIN_FOUND = 0.75
+
+
+def own_flags(own, public):
+    """The escalation rules the maintainer's frames trip, as sentences:
+    real marks below TARGET, or fewer than OWN_MIN_FOUND of divers found
+    while the public set finds more."""
+    flags = []
+    if _share(own.real, own.marks) < TARGET:
+        flags.append(f"real marks {_share(own.real, own.marks):.1%}, below {TARGET:.0%}")
+    own_found, public_found = _share(own.found, own.people), _share(public.found, public.people)
+    if own_found < OWN_MIN_FOUND and public_found > own_found:
+        flags.append(f"divers found {own_found:.1%}, below {OWN_MIN_FOUND:.0%} while the public set finds {public_found:.1%}")
+    return flags
+
+
+def own_report(counts, flags):
+    """The maintainer's frames as totals only: no file, folder or frame is
+    named."""
+    lines = [
+        f"Marks {counts.marks}, real {counts.real} ({_interval(counts.real, counts.marks)}).",
+        f"Divers {counts.people}, found {counts.found} ({_interval(counts.found, counts.people)}).",
+        "Escalation: " + ("; ".join(flags) if flags else "none") + ".",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def _parts(labelled, misses):
     """The public set split into photos (.jpg) and video frames (.png)."""
     def part(suffix):
@@ -159,6 +187,7 @@ def main(argv=None):
     parser.add_argument("--results", help="the vision tool's JSON lines, to count the images left out")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--report")
+    parser.add_argument("--own", nargs=2, metavar=("LABELS", "MISSES"), help="the maintainer's frames, reported as totals at the chosen numbers")
     args = parser.parse_args(argv)
     labelled = people_labels.read_labels(args.labels)
     misses = people_labels.read_misses(args.misses)
@@ -180,6 +209,12 @@ def main(argv=None):
         with open(args.report, "w", encoding="utf-8") as fh:
             fh.write(text)
     c = curves["public"][(choice.iou, choice.score)]
+    if args.own:
+        own = counts(people_labels.read_labels(args.own[0]), people_labels.read_misses(args.own[1]), choice.score, choice.iou)
+        flags = own_flags(own, c)
+        print("Maintainer's frames:\n" + own_report(own, flags))
+        if flags:
+            print("WARNING: an escalation rule fires; take both results to the maintainer")
     if _share(c.found, c.people) < 0.70:
         print("WARNING: the bar finds fewer than 7 in 10 divers; take this to the maintainer")
     return 0
