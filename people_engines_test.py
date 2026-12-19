@@ -23,6 +23,9 @@ def _load(name):
 
 people_engines = _load("people_engines")
 
+# Pillow comes with the model tooling, which CI does not install.
+HAVE_PIL = importlib.util.find_spec("PIL") is not None
+
 
 def _b(score, *, x=0.1, y=0.1, w=0.2, h=0.4):
     return {"x": x, "y": y, "w": w, "h": h, "score": score}
@@ -70,6 +73,7 @@ class ReadTests(unittest.TestCase):
             self.assertEqual(people_engines.compare(reference, engine).photos_differing, 1)
 
 
+@unittest.skipUnless(HAVE_PIL, "needs Pillow")
 class PredrawTests(unittest.TestCase):
     def test_an_image_whose_profile_is_not_rgb_is_drawn(self):
         from PIL import Image, ImageCms
