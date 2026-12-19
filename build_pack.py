@@ -40,6 +40,19 @@ GBIF_CREDIT = {
     "licence": "CC0 and CC BY 4.0",
     "text": "GBIF.org. Species names, and counts of where each species has been recorded.",
 }
+# What this project compiled from the parts above: the candidates and their
+# categories, the region grid, the bars and settings. Only that contribution
+# is CC BY-NC 4.0; what it is built from keeps its own credit's terms.
+SUBMERSION_CREDIT = {
+    "name": "Submersion species pack",
+    "licence": "CC BY-NC 4.0",
+    "text": (
+        "Compiled by the Submersion project: the candidate species and their "
+        "categories, the region grid, and the confidence bars and settings. Not for "
+        "commercial use. Species names, counts and photo credits keep their sources' "
+        "terms. https://github.com/submersion-app/species-pack"
+    ),
+}
 # Each detector's credits, in the pack only when the detector is.
 DETECTOR_CREDITS = {
     "cfd": [
@@ -75,7 +88,7 @@ DETECTOR_CREDITS = {
 def credits_for(detector_set):
     """The credits of a pack carrying `detector_set`."""
     detectors = [c for k in mf.DETECTOR_SETS[detector_set] for c in DETECTOR_CREDITS[k]]
-    return [CLASSIFIER_CREDIT, *detectors, GBIF_CREDIT, *pack_names.NAMES_CREDITS]
+    return [CLASSIFIER_CREDIT, *detectors, GBIF_CREDIT, SUBMERSION_CREDIT, *pack_names.NAMES_CREDITS]
 
 
 def default_version(now=None):
