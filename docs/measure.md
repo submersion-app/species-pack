@@ -23,7 +23,8 @@ chosen; the other half is held out, where they are checked.
 After a candidate list change, a new pack or a change to the app's vision
 pipeline, fetch what the committed list names into the work folder
 (`build/species_accuracy_work` by default, `--work` to change it), convert
-Megalodon if the work folder has none, and score the pack:
+Megalodon when the pack does not carry it (the scorer takes it from the
+pack when it does), and score the pack:
 
 ```bash
 .venv/bin/python -I fetch_testset.py photos-from-csv
@@ -68,9 +69,25 @@ only when it is that exact pack.
    an entry names exists there, so the findings land first.
 2. Copy the entries for packs you will build into `NAMING_MEASURED` in
    `manifest.py`, with `findings` naming that file.
-3. Write the pack's manifest again: build with `--skip-models`, or for a
-   trained pack use `manifest.derive_manifest`. Check that it now says
-   `"provisional": false`.
+3. Write the pack's manifest again over the files that were measured. Do
+   not build the pack again for this: a build reruns the candidate list,
+   the names, the embeddings and the regions and takes a new version, so
+   it can produce a different pack from the one measured. This rewrites
+   only the manifest, and stops if no measured entry matches the pack's
+   naming files:
+
+   ```bash
+   python3.14 -I - build/species_pack <<'EOF'
+   import json, sys
+   sys.path.insert(0, ".")
+   import manifest as mf
+   path = sys.argv[1] + "/manifest.json"
+   m = json.load(open(path, encoding="utf-8"))
+   new = mf.derive_manifest(m, m["files"], pack_version=m["packVersion"], credits=m["credits"])
+   assert new["naming"].get("provisional") is not True, "no measured entry matches these files"
+   mf.write_manifest(path, new)
+   EOF
+   ```
 
 The scorer warns "update CROP_FIT" when another fitting measured better
 for a detector set. `CROP_FIT` is per detector set, so changing it leaves
@@ -122,7 +139,10 @@ Dart pipeline. Every pack passes this gate before it is published: the
 ONNX engine must name the test set as well as Core ML does, at the pack's
 own bars.
 
-Score the pack on each engine at its own bars, then run the gate:
+Score the pack on each engine at its own bars, then run the gate. When
+`WORK` already holds the Core ML run that measured those bars, leave the
+first command out: the gate accepts that run, and running it again here
+replaces its `results.json` and `report.md`.
 
 ```bash
 .venv/bin/python -I score.py --pack PACK --engine coreml --naming-from PACK --work WORK
@@ -146,7 +166,10 @@ and runs the app's scoring runner
 checkout) under Flutter's test host, so photos are decoded by Flutter's own
 decoder as in the app. It needs Flutter on the path, and `ort_library.py`
 fetches ONNX Runtime's macOS library at a pinned hash, since the app's Mac
-build carries none. Results go in `<work>/onnx`. On the maintainer's Mac in
+build carries none. The pin is this repository's own (1.28.0), not read
+from the app: when the app moves to another ONNX Runtime, move the URL and
+the two hashes in `ort_library.py` first, or the gate measures the old
+one. Results go in `<work>/onnx`. On the maintainer's Mac in
 December 2026 the ONNX run took about two hours.
 
 The gate makes four checks on the held-out photos:
@@ -175,6 +198,13 @@ photos, crop by crop:
 Each crop's embedding must agree (cosine 0.999 or more), and at least 99 in
 100 crops must get the same top name and the same suggestion outcome, named
 as the app names without a place.
+
+The reference is the Mac's ONNX run, which `score.py --engine onnx` leaves
+in `<work>/runs/` as `<set>_<fitting>_<version>_onnx.jsonl`, with the
+request it gave the app's scoring runner beside it (`.request.json`). The
+other run is that runner on the PC, on the same photos: copy the request,
+change its paths, and name it in `SPECIES_VISION_REQUEST` as the app's
+guide describes under "The ONNX engine".
 
 ## Drawing a new test set
 

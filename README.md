@@ -66,7 +66,8 @@ tool, so the scorer measures exactly what ships, and it reads the app's
 species list. It needs a checkout of
 [the app](https://github.com/submersion-app/submersion): a clone called
 `submersion` beside this repository, or any checkout named with
-`SUBMERSION_APP`. Work folders go in `build/`.
+`SUBMERSION_APP`. Work folders go in `build/`; a run that lasts hours gets
+a folder of its own outside the repository ([docs/runs.md](docs/runs.md)).
 
 ```bash
 python3.14 -m venv .venv

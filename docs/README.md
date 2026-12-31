@@ -23,7 +23,8 @@ Designs, plans and findings are in the app repository too, under
 | Bars, levels, settings, credits | `manifest.json` | `manifest.py`, from a measurement |
 
 `<engine>` is `coreml` (iPhone, iPad, Mac) or `onnx` (Android, Windows,
-Linux). Every published pack carries both.
+Linux). The live pack carries both, and so must every pack published from
+now on. The older release, `2026.11.18.0356`, has Core ML models only.
 
 The three naming files (`candidates.json`, `text_embeddings.f16`,
 `regions.bin`) decide what the bars mean. A manifest carries measured bars
@@ -43,9 +44,10 @@ only for the exact bytes they were measured on; any other pack is marked
 | Compare with cloud models | To see how the pack stands beside them | Paid, within a day | [The README](../README.md#cloud-model-benchmark) |
 
 Fine-tuning the classifier's image tower is a further kind of work. It is
-being built on a branch and has no page here yet: the pull request that
-brings its scripts adds `fine-tune.md` and their rows in the index below,
-which `docs_test.py` requires.
+being built on a branch and has no page here yet. The pull request that
+brings its scripts adds `fine-tune.md` and their rows in the index below.
+`docs_test.py` fails until each new script has a row; the page itself is
+for that pull request's author to write.
 
 ## What changed, and what to run
 
@@ -55,16 +57,16 @@ new pack.
 
 | You changed | Run | Publish as |
 | --- | --- | --- |
-| The candidate list (the catalogue, GBIF, `--min-images` and the like) | [Build](build.md), then [measure](measure.md) both engines; add the measured entry and its findings | New version |
-| A detector, any of its settings, or the shared `boxes` | Give the detector a new id (`manifest_test.py` fails otherwise), build, measure both engines | New version. Devices detect every photo again |
-| The naming rows | [Train](train-naming.md), score the three packs, pass `gate.py`, then the engine gate | New version |
+| The candidate list (the catalogue, GBIF, `--min-images` and the like) | [Build](build.md) and [measure](measure.md) it, then [train](train-naming.md) the rows again and pass the gate: a build writes name rows, and the live pack's are trained. Add the measured entry and its findings | New version |
+| A detector, any of its settings, or the shared `boxes` | Give the detector a new id (`manifest_test.py` fails otherwise), build and measure, then embed the training photos and [train](train-naming.md) the rows again: they were trained on the old detectors' crops | New version. Devices detect every photo again |
+| The naming rows | [Train](train-naming.md), score the three packs on Core ML and the trained one on ONNX, and pass `gate.py`, which includes the ONNX engine's checks | New version |
 | The classifier | Build, train, measure: every file that holds an embedding changes with it | New version |
 | Only the naming levels | `relevel_manifest.py` on the published manifest ([publish.md](publish.md#the-naming-levels)) | Same version, manifest only |
 | Only the names in other languages | `add_names.py` on the published manifest ([publish.md](publish.md#names-in-other-languages)) | Same version, `names.json` and the manifest |
 | The diver detector | [Divers](divers.md): convert, measure, check the engines, `add_people.py` | Same version, the two models and the manifest |
-| Only credits | Rewrite the published manifest with `manifest.py` ([publish.md](publish.md#credits-and-other-manifest-fields)) | Same version, manifest only |
+| Only credits | Rewrite the published manifest with `manifest.py` ([publish.md](publish.md#credits)) | Same version, manifest only |
 | The app's `VisionPipeline.swift`, or its ONNX pipeline | `vision_cli/check_merge.sh`, then measure again: the bars were measured through that code | Nothing if the results hold; a new version if the bars move |
-| ONNX Runtime's version in the app | The engine gate in [measure.md](measure.md#the-onnx-engine-gate) | Nothing if it passes |
+| ONNX Runtime's version in the app | Move the pin in `ort_library.py` (its URL and two hashes) and `onnxruntime` in `requirements.txt` to that version, then run the engine gate in [measure.md](measure.md#the-onnx-engine-gate). With the old pin the gate measures the old runtime | Nothing if it passes |
 | `naming.py` or the app's `species_namer.dart` | Regenerate `testdata/naming_vectors.json` and copy it to the app ([build.md](build.md#files-shared-with-the-app)) | Nothing by itself |
 | `region_grid.py` or the app's `region_grid.dart` | Regenerate `testdata/region_vectors.json` and copy it to the app | Nothing by itself |
 | The accuracy test set | Every measured entry was measured on the old list: draw the set, then measure every pack you still build ([measure.md](measure.md#drawing-a-new-test-set)) | New versions |
@@ -87,7 +89,8 @@ new pack.
 
 ## Every script
 
-Tests (`*_test.py`) sit beside what they test and are left out.
+Tests (`*_test.py`) sit beside what they test and are left out. The Swift
+sources in `vision_cli/` are built by the two shell scripts listed here.
 
 ### Entry points
 
@@ -114,6 +117,8 @@ Tests (`*_test.py`) sit beside what they test and are left out.
 | `naming.py` | The app's namer in Python; writes the naming vectors | [build.md](build.md#files-shared-with-the-app) |
 | `region_grid.py` | The region grid; writes the region vectors | [build.md](build.md#files-shared-with-the-app) |
 | `no_dashes.py` | Fails on an em-dash or en-dash in a tracked file | [build.md](build.md#tests) |
+| `vision_cli/build.sh` | Builds the vision tool from the app's `VisionPipeline.swift`; the scorer and the diver scripts run it | [measure.md](measure.md), [divers.md](divers.md) |
+| `vision_cli/check_merge.sh` | Checks the app's box merge against `boxes.py` | [build.md](build.md#files-shared-with-the-app) |
 
 ### Modules the entry points use
 
@@ -147,8 +152,8 @@ Tests (`*_test.py`) sit beside what they test and are left out.
 A pull request that adds a script, renames one or changes what a command
 needs changes its page in the same pull request. `docs_test.py` runs in CI
 with the other tests and fails when a script is missing from the index
-above, when a page names a script that is gone, or when a link between
-pages is broken.
+above, when a page names or runs a script that is gone, or when a link
+leads to no file or to no heading.
 
 When a run teaches something a page should have said (a step that failed, a
 figure that was wrong, a limit nobody wrote down), fix the page before the

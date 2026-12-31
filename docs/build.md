@@ -34,6 +34,31 @@ Megalodon needs one more package, used offline only to define its layers
 Work folders go in `build/`, which git ignores. A run that lasts hours
 belongs in a folder outside the repository instead: see [runs.md](runs.md).
 
+## Megalodon
+
+A pack that carries Megalodon (`--detectors megalodon` or `both`, as the
+published packs do) takes it from a work folder, so convert it before the
+build, once for each engine. Each conversion is checked against PyTorch on
+any photo with an animal in it:
+
+```bash
+.venv/bin/python -I megalodon.py convert megalodon-2024 --check-image PHOTO
+```
+
+```bash
+.venv/bin/python -I megalodon.py convert-onnx megalodon-2024 --check-image PHOTO
+```
+
+`convert` fetches the pinned checkpoints, opens them with torch's safe
+loader and an allowlist of the layer classes they hold, and writes 16-bit
+Core ML. `convert-onnx` writes the ONNX model with 16-bit weights. A build
+that needs one of them and does not find it stops and says which. Both
+write to `build/species_accuracy_work` (`--work` to change it), where the
+scorer looks too. The scorer's vision tool compiles a model package once
+and deletes it, so the scorer hands the tool a copy
+(`<work>/models/megalodon-2024-tool/`) and the package itself stays for
+building a pack.
+
 ## The build
 
 ```bash
@@ -57,10 +82,10 @@ Options:
   pack credits only the detectors it carries, and fits crops as they were
   measured: centre crop with the fish detector or both, pad-to-square with
   Megalodon alone.
-- `--megalodon-work` names the work folder Megalodon was converted in (see
-  below).
+- `--megalodon-work` names the work folder Megalodon was converted in, when
+  it is not the default above.
 - `--engines coreml,onnx` (both by default) chooses the engines to build
-  models for. Every published pack carries both.
+  models for. A pack to publish carries both.
 - `--max-candidates N` (default 10000) caps the candidate list. A small
   number makes a quick pack for development. Photographed species fill it
   first, so a small pack leaves out the species that come only from
@@ -78,24 +103,8 @@ Options:
 A rebuild fetches GBIF again unless the work folder still holds its
 responses, and GBIF's answers move: a rebuilt candidate list can differ
 from the published one, and then no measured entry matches it. To change
-only a manifest field of a published pack, never rebuild: see
-[publish.md](publish.md#credits-and-other-manifest-fields).
-
-## Megalodon
-
-Megalodon is converted beforehand, and checked against PyTorch on any photo
-with an animal in it:
-
-```bash
-.venv/bin/python -I megalodon.py convert megalodon-2024 --check-image PHOTO
-```
-
-It fetches the pinned checkpoints, opens them with torch's safe loader and
-an allowlist of the layer classes they hold, and converts them to 16-bit
-Core ML. The scorer's vision tool compiles a model package once and deletes
-it, so the scorer hands the tool a copy
-(`<work>/models/megalodon-2024-tool/`) and the package itself stays for
-building a pack.
+only the credits of a published pack, never rebuild: see
+[publish.md](publish.md#credits).
 
 ## What a build does not carry
 
@@ -160,8 +169,8 @@ python3.14 -I no_dashes.py
 
 ## Trying a pack in the app
 
-Serve the pack folder and point a development build of the app at its
-manifest:
+Serve the pack folder, then, in another terminal and in the app's
+checkout, point a development build of the app at its manifest:
 
 ```bash
 cd build/species_pack && python3.14 -m http.server 8765

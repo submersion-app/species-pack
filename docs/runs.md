@@ -61,7 +61,7 @@ Start it with the fixed points:
 ```markdown
 # <What this run is for>
 
-- Base pack: 2026.11.20.0513, downloaded 2026-12-23 (manifest sha256 a79d095b...)
+- Base pack: <version> (untrained), downloaded <date> (manifest sha256 <first 8 characters>...)
 - species-pack: <commit>, branch <branch>
 - App checkout: <path> at <commit>
 - Plan: docs/design/plans/<file> in the app repository
@@ -81,8 +81,8 @@ Then one line for each of these:
 
 ```markdown
 - 2026-12-24T04:39Z paused at the maintainer's request (kill -STOP 36142 94893 94899): 68 of 358 batches done, batch 69 mid-embedding. Resume with kill -CONT on the same three.
-- 2026-12-24T20:55Z fetch done: 358 of 358 batches, 661,773 inputs. Step 2 training started (pid 41120, train.txt).
-- 2026-12-25T09:38Z rows trained: validation top-1 0.686 against 0.629. Quick scores in quick-held.txt.
+- 2026-12-24T20:55Z fetch done: 358 of 358 batches. Training started (pid 41120, train.txt).
+- 2026-12-24T21:00Z rows trained: validation top-1 <trained> against the name rows' <name rows>, as train.txt printed them. Settings in pack-trained/training.json.
 ```
 
 Figures go in the log as they were printed. A figure remembered and typed
@@ -94,11 +94,23 @@ Start a long command so it survives the terminal, keeps the Mac awake and
 writes its output to a file:
 
 ```bash
-caffeinate -i nohup $PY -I fetch_training.py all --wait --pack $BASE --set $CSV --work $DATA/training > $DATA/fetch.txt 2>&1 &
+cd $TOOLS && caffeinate -i nohup $PY -I fetch_training.py all --wait --pack $BASE --set $CSV --work $DATA/training > $DATA/fetch.txt 2>&1 &
 ```
 
-Write its process id in the log, with its children when it has any (the
-fetch runs the vision tool as a child).
+The scripts are named relative to the repository, so start from it.
+
+Write the run's process id in the log: `echo $!` straight after starting
+it. That id is the run itself: `caffeinate` hands its process to the
+command and keeps the Mac awake from a child of it. List the run's
+children too:
+
+```bash
+pgrep -lP <pid>
+```
+
+One is that `caffeinate` helper; leave it alone, since without it the Mac
+may sleep. The others are the run's own (the fetch runs the vision tool as
+a child) and are paused and resumed with it.
 
 - **Pause for a while:** `kill -STOP <pids>`, then `kill -CONT <pids>`.
   Nothing is lost.

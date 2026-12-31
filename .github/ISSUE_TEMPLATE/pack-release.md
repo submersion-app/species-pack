@@ -17,7 +17,7 @@ The steps are in `docs/publish.md`. Tick each as it is done.
 
 - [ ] The manifest says `"provisional": false`
 - [ ] Its measured entry is in `NAMING_MEASURED` on main, and its findings are on the app's main branch
-- [ ] The ONNX engine gate passed on this exact pack (`engine_gate.json`)
+- [ ] The ONNX engine gate passed on this exact pack (`engine_gate.json`, or `gate.json` for trained rows)
 - [ ] For trained rows: `gate.py` exited 0, and `training_photos.csv` is ready
 - [ ] The manifest was derived from the published manifest of its base, and the two were compared
 - [ ] Diver detector: the manifest has `peopleDetector` and lists both models, or the maintainer chose to leave it out
@@ -33,9 +33,9 @@ The steps are in `docs/publish.md`. Tick each as it is done.
 ## Publishing
 
 - [ ] The maintainer said yes to publishing this (link the comment)
-- [ ] Draft release, or new files uploaded before the manifest
+- [ ] Draft release holding the manifest and the files it lists, or new files uploaded before the manifest
 - [ ] Every asset's size and digest matches the manifest
 - [ ] Tried on a development build, where the pack changes what devices do
 - [ ] Published; `releases/latest/download/manifest.json` is the new manifest
-- [ ] The previous release is kept for rollback
+- [ ] The previous release is kept, and what a rollback to it would lack is known (engines, names, diver detector)
 - [ ] Release notes say what was added and when

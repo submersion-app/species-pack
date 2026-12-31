@@ -27,7 +27,33 @@ one diver:
 ```
 
 Fetch the published pack's manifest and Core ML models (the vision tool
-runs them beside the diver model), then the test set:
+runs them beside the diver model), then the test set.
+
+`published`, and `add_people.py` later, accept one manifest only: the
+`2026.11.20.0513` manifest as it was before the diver detector was added,
+pinned by hash in `add_people.py`. The live manifest has carried the
+detector since 2026-12-23, so in a fresh work folder `published` stops
+with "is not the published 2026.11.20.0513 manifest". Put the pinned
+manifest in the work folder first. It is the live one without the block,
+its two model files and its credit, and `published` checks it against the
+pin before it fetches the models:
+
+```bash
+mkdir -p build/people_work/published && gh release download 2026.11.20.0513 --repo submersion-app/species-pack -p manifest.json -O build/people_work/live-manifest.json
+```
+
+```bash
+python3.14 -I - build/people_work/live-manifest.json build/people_work/published/manifest.json <<'EOF'
+import json, sys
+sys.path.insert(0, ".")
+import add_people, manifest as mf
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+stem = m.pop("peopleDetector")["file"]
+m["files"] = [f for f in m["files"] if not f["name"].startswith(stem + ".")]
+m["credits"] = [c for c in m["credits"] if c != add_people.CREDIT]
+mf.write_manifest(sys.argv[2], m)
+EOF
+```
 
 ```bash
 .venv/bin/python -I fetch_people.py published --work build/people_work
@@ -101,12 +127,20 @@ with it and with each other, matched at an IoU of 0.9.
 .venv/bin/python -I fetch_people.py measured --work build/people_work | .venv/bin/python -I people_engines.py predraw --size 384 --out DIR
 ```
 
-`predraw` reads image paths on standard input, `reference` reads the drawn
-PNGs' paths and writes the reference boxes
-(`--model M --block testdata/people/block.json --out OUT.jsonl`), and
-`compare A.jsonl B.jsonl` reports the photos that differ. The report's "The
-engines" section shows what a pass looked like: 3 photos of 566 differed,
-each a pair of near-equal boxes on one diver.
+`predraw` reads image paths on standard input and prints the drawn PNGs'
+paths. `reference` reads those paths and writes the reference boxes
+(`--model M --block testdata/people/block.json --out OUT.jsonl`).
+
+The two engines' runs are made on the same PNGs. The Core ML run is the
+vision tool (`vision_cli/build.sh`) with `--people` naming the diver
+model, on a manifest that has the `peopleDetector` block. The ONNX run is
+the app's scoring runner with `peopleDetector`, the model's path, in its
+request. Each writes JSON lines with a `people` list per image.
+
+`compare A.jsonl B.jsonl` prints how many photos differ and the first ten,
+and exits 1 when any does. A difference is then judged by eye, as the
+report's "The engines" section did: 3 photos of 566 differed, each a pair
+of near-equal boxes on one diver.
 
 ## Adding it to the pack
 
@@ -117,8 +151,11 @@ each a pair of near-equal boxes on one diver.
 It writes the diver model for each engine, zipped as the app unpacks it,
 and a manifest that is the published one plus the `peopleDetector` block,
 the two model files and the model's credit. It refuses any manifest but
-the published one it was measured beside, pinned by hash in
-`add_people.py`, and it refuses a manifest that already has a block.
+the pinned one (see "Rerunning the measurement" for how to recreate it
+now that the live manifest has the block), and it refuses a manifest that
+already has a block. Changing the detector on a pack that already carries
+one therefore needs a change to `add_people.py` first; that is code to
+write and review, not a step here.
 
 Publishing the result is a same-version republish: see
 [publish.md](publish.md#the-diver-detector).
@@ -126,23 +163,21 @@ Publishing the result is a same-version republish: see
 ## A new pack version
 
 A device that takes a pack version without the block stops finding divers,
-so check every new version for it. Whether it comes along depends on how
-the pack was made:
+so check every new version for it. No new version gets it by itself:
 
-- **Derived from a base pack** (`train_naming.py`). Every file the base
-  manifest lists is copied and the new manifest is derived from the base's,
-  so the block and its two models come along, as long as the base folder is
-  the published pack as it is now. A base folder downloaded before the
-  diver detector was added (2026-12-23 for `2026.11.20.0513`) has neither.
-  Check the base's `manifest.json` for `peopleDetector` before training,
-  and download the base again if it is missing.
-- **Built from scratch** (`build_pack.py`). The manifest has no block, and
-  `add_people.py` accepts only the pinned published manifest
-  (`BASE_VERSION` and `BASE_MANIFEST_SHA256`). To carry the detector over:
-  publish the new pack as a pre-release, point the two pins at that
-  pre-release's manifest in a pull request, run `add_people.py` on it with
-  the same models and block, and put the result in the release before it
-  becomes the latest.
+- **`build_pack.py`** writes a manifest with no block.
+- **`train_naming.py`** copies every file its base manifest lists and
+  derives the new manifest from the base's, so a trained pack has the block
+  only if its base has. A base must be an untrained pack
+  ([train-naming.md](train-naming.md#the-base-pack)), and neither a fresh
+  build nor `2026.11.18.0356` carries it.
+- **`add_people.py`** accepts only its pinned manifest (`BASE_VERSION` and
+  `BASE_MANIFEST_SHA256`).
+
+To carry the detector over: publish the new pack as a pre-release, point
+the two pins at that pre-release's manifest in a pull request, run
+`add_people.py` on it with the same models and block, and put the result
+in the release before it becomes the latest.
 
 The diver model reads the photo itself, not the animal models' output, so
 the measured block is expected to hold on a new pack. Run the engines check

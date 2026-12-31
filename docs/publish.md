@@ -20,7 +20,8 @@ you go. It is the record of what was checked and of the maintainer's yes.
 - [ ] Its measured entry is in `NAMING_MEASURED` on main, and the findings
       it names are on the app's main branch.
 - [ ] [The ONNX engine gate](measure.md#the-onnx-engine-gate) passed on
-      this exact pack (`engine_gate.json`).
+      this exact pack (`engine_gate.json`). For trained rows the ship gate
+      makes the same checks, so its `gate.json` stands for it.
 - [ ] For trained rows: [`gate.py`](train-naming.md#the-gate) exited 0, and
       `training_photos.csv` is ready to upload.
 - [ ] The manifest was derived from the published manifest of its base,
@@ -37,10 +38,21 @@ you go. It is the record of what was checked and of the maintainer's yes.
 ## Publishing
 
 1. **Draft first.** A diver never sees a manifest whose files are still
-   uploading:
+   uploading. Upload the manifest and the files it lists, not the whole
+   folder: a trained pack's folder also holds `training.json`, which is
+   not published. Tag the commit the pack was built and measured with,
+   not whatever main is at that moment. In the pack's folder:
 
    ```bash
-   gh release create <version> --repo submersion-app/species-pack --draft --title "Marine life species pack <version>" --notes-file notes.md PACK/*
+   gh release create <version> --repo submersion-app/species-pack --draft --target <commit> --title "Marine life species pack <version>" --notes-file <notes> manifest.json $(python3.14 -c "import json; print(*[f['name'] for f in json.load(open('manifest.json'))['files']])")
+   ```
+
+   For trained rows, add `training_photos.csv` to the draft. If an upload
+   stops part way the draft stays: add what is missing to it, and do not
+   create it again:
+
+   ```bash
+   gh release upload <version> --repo submersion-app/species-pack <file>
    ```
 
 2. **Compare what is there with the manifest.** Every file's size and
@@ -52,7 +64,7 @@ you go. It is the record of what was checked and of the maintainer's yes.
 
 3. **Try it, when the pack changes what devices do.** Publish it as a
    pre-release, which never becomes the latest, and point a development
-   build of the app at it:
+   build of the app at it, from the app's checkout:
 
    ```bash
    gh release edit <version> --repo submersion-app/species-pack --draft=false --prerelease
@@ -84,6 +96,21 @@ Mark an older pack release latest:
 ```bash
 gh release edit <version> --repo submersion-app/species-pack --latest
 ```
+
+Read that release's manifest first. Every device takes what it lists, so
+a release without models for an engine leaves that engine's devices with
+no model to download:
+
+```bash
+gh release download <version> --repo submersion-app/species-pack -p manifest.json -O - | python3.14 -c "import json, sys; m = json.load(sys.stdin); print(sorted({f['engine'] for f in m['files']}), 'names.json' in [f['name'] for f in m['files']], 'peopleDetector' in m)"
+```
+
+A full rollback prints `['all', 'coreml', 'onnx'] True True`. Release
+`2026.11.18.0356` prints `['all', 'coreml'] False False`: it has Core ML
+models only, no names in other languages and no diver detector, so it is a
+rollback for iPhone, iPad and Mac alone, and Android, Windows and Linux
+would be left without a model. Whether that is better than the pack being
+rolled back is the maintainer's call.
 
 ## Republishing under the same version
 
@@ -121,6 +148,13 @@ own bars.
 
 ### Names in other languages
 
+`add_names.py` checks the names against the published candidates, so
+download those beside the manifest first:
+
+```bash
+gh release download <version> --repo submersion-app/species-pack -p candidates.json -D published
+```
+
 ```bash
 python3.14 add_names.py --manifest published/manifest.json --candidates published/candidates.json --work build/names --out out/
 ```
@@ -135,7 +169,7 @@ Run `add_people.py` as in [divers.md](divers.md#adding-it-to-the-pack).
 Upload the two model zips, then the manifest. Installed packs offer the
 model on the app's Marine life page; it downloads when the diver asks.
 
-### Credits and other manifest fields
+### Credits
 
 To change only credits, load the published manifest, change the credits,
 and write it with `manifest.write_manifest`. Do not rebuild the pack: a
