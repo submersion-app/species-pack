@@ -66,7 +66,8 @@ tool, so the scorer measures exactly what ships, and it reads the app's
 species list. It needs a checkout of
 [the app](https://github.com/submersion-app/submersion): a clone called
 `submersion` beside this repository, or any checkout named with
-`SUBMERSION_APP`. Work folders go in `build/`.
+`SUBMERSION_APP`. Work folders go in `build/`; a run that lasts hours gets
+a folder of its own outside the repository ([docs/runs.md](docs/runs.md)).
 
 ```bash
 python3.14 -m venv .venv
@@ -81,7 +82,20 @@ torch skip without it:
 for test in *_test.py; do SUBMERSION_APP=../submersion python3.14 -I "$test"; done
 ```
 
-The developer guide is in the app repository, at
+## Runbooks
+
+[docs/](docs/README.md) says how to do each kind of work and which one a
+change needs:
+
+- [Building a pack](docs/build.md)
+- [Measuring a pack](docs/measure.md), and the gate its ONNX engine passes
+- [Training the naming rows](docs/train-naming.md)
+- [The diver detector](docs/divers.md)
+- [Publishing](docs/publish.md), with the release checklist
+- [Long runs](docs/runs.md): work folders, the run log, pausing and
+  resuming
+
+How the app downloads, reads and runs a pack is in the app repository, at
 `docs/developer/species-identification.md`.
 
 ## Cloud model benchmark
